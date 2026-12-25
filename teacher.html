@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko" data-only="solo">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선생님 화면, 행복한 사람을 만드는 경제교류</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="./art/ui-boat.webp">
+<link rel="preload" href="./fonts/Jua-subset.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./teacher.css">
+</head>
+<body data-page="wait">
+
+<main id="start">
+  <header>
+    <p>행복한 사람을 만드는 경제교류</p>
+    <h1>선생님 화면</h1>
+    <a href="./teacher.html?demo=1">가짜 반으로 미리 보기</a>
+  </header>
+  <section class="picks" aria-labelledby="picks-title">
+    <h2 id="picks-title">네 지역이 만들 행복 고르기</h2>
+    <p>물건 두 가지와 사람 두 가지를 골라요. 처음이면 그대로 두어도 돼요.</p>
+    <div id="picked"></div>
+    <div id="climates"></div>
+    <p class="note">지역마다 기후도 골라요. 땅과 나무 모습만 달라지고, 규칙과 숫자는 그대로예요.</p>
+    <div id="joys"></div>
+  </section>
+  <section class="launch">
+    <h2>모둠은 몇 개인가요?</h2>
+    <div id="groups" role="radiogroup" aria-label="모둠 수"></div>
+    <h2>지진이 날 지역</h2>
+    <div id="quakes" role="radiogroup" aria-label="지진이 날 지역"></div>
+    <button type="button" id="go" class="ticket"><span>새 수업 열기</span></button>
+    <p id="start-say" role="alert"></p>
+    <h2>이어서 하기</h2>
+    <div id="kept"></div>
+    <label class="soft file">저장 파일 불러오기<input type="file" id="load" accept=".json,application/json"></label>
+  </section>
+</main>
+
+<div id="desk">
+  <header class="board">
+    <div class="sign"><small>반 번호</small><div class="flap" id="code"></div></div>
+    <div class="sign join"><small>학생 주소</small><b id="join"></b><span id="note"></span></div>
+    <div class="sign"><small id="clock-say">남은 시간</small><div class="flap" id="clock" data-turn="no"></div></div>
+    <div class="keys"><button type="button" data-do="add">1분 더</button><button type="button" data-do="pause" id="pause">멈춤</button></div>
+    <div class="sign"><small>행복한 주민</small><div class="flap" id="total"></div></div>
+    <nav><button type="button" data-do="screen">큰 화면</button><button type="button" id="back">게임으로 가기</button></nav>
+  </header>
+  <p id="alarm" role="alert" hidden></p>
+  <aside class="route" aria-label="수업 차례"><ol id="route"></ol></aside>
+  <section class="guide" id="guide" aria-live="polite"></section>
+  <section class="isles"><nav id="seas"></nav><div id="isles"></div></section>
+  <footer>
+    <button type="button" class="soft" data-do="undo" id="undo">되돌리기</button>
+    <p id="wait"></p>
+    <button type="button" class="ticket" data-do="next" id="next"></button>
+  </footer>
+</div>
+
+<div id="screen" hidden></div>
+<dialog id="ask"><p></p><div></div></dialog>
+<div id="paper"></div>
+<noscript>자바스크립트를 켜야 선생님 화면을 쓸 수 있어요.</noscript>
+<script type="module" src="./teacher.mjs"></script>
+<script>document.getElementById("back").addEventListener("click", () => { location.href = "./index.html"; });</script>
+</body>
+</html>

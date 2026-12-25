@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko" data-only="solo">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>행복한 사람을 만드는 경제교류</title>
+<meta name="claude:search" content="초등 4학년 사회 수업용 3D 게임을 혼자 해 보는 맛보기판. 우리 지역을 걸으며 주민을 만나고, 산을 넘는 트럭과 바다 위 기차와 배로 이웃 지역과 물건과 사람을 주고받아 주민을 행복하게 한다. 이웃 지역을 구경하고 돌아올 수 있다. 전체 화면과 조이스틱을 켤 수 있다. 지진이 나면 도울지 정한다. 1차시부터 4차시까지 골라서 열 수 있고, 선생님 화면 미리 보기가 있다.">
+<meta name="description" content="네 지역이 서로 만든 것을 바꾸어 주민을 행복하게 하는 초등 4학년 경제 수업 게임">
+<link rel="icon" href="./art/ui-heart.webp">
+<link rel="preload" href="./fonts/Jua-subset.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body data-page="gate">
+<canvas id="world" aria-label="우리 지역"></canvas>
+
+<main id="gate">
+  <video class="film" muted loop playsinline preload="auto" poster="./art/title.jpg" aria-hidden="true" tabindex="-1"><source src="./art/title.mp4" type="video/mp4"></video>
+  <!-- 제목은 세 겹으로 쌓은 SVG 글자다: 아래 그림자, 흰 바깥 테두리, 진한 안쪽 테두리와 칠. 글자마다 조금씩 엇갈려 놓았다. -->
+  <h1><svg class="logo" viewBox="0 0 400 150" role="img" aria-label="행복한 사람을 만드는 경제교류">
+    <defs><linearGradient id="logoFill" x1="0" y1="0" x2="0" y2="1"><stop offset=".5" stop-color="#fff"/><stop offset=".5" stop-color="#fff3c9"/><stop offset="1" stop-color="#ffd45c"/></linearGradient></defs>
+    <g text-anchor="middle" stroke-linejoin="round" stroke-linecap="round">
+      <g class="logo-big" fill="#3b2412" stroke="#3b2412" stroke-width="28.8" opacity=".45" transform="translate(0 8)">
+        <g transform="translate(0 -2) rotate(-2.2 86 92)"><text class="l" x="86" y="124">경</text></g>
+        <g transform="translate(0 2) rotate(1.6 162 92)"><text class="l" x="162" y="124">제</text></g>
+        <g transform="translate(0 -1) rotate(-1.2 238 92)"><text class="l" x="238" y="124">교</text></g>
+        <g transform="translate(0 2) rotate(2.2 314 92)"><text class="l" x="314" y="124">류</text></g>
+      </g>
+      <g class="logo-big" fill="#fffaf0" stroke="#fffaf0" stroke-width="28.8">
+        <g transform="translate(0 -2) rotate(-2.2 86 92)"><text class="l" x="86" y="124">경</text></g>
+        <g transform="translate(0 2) rotate(1.6 162 92)"><text class="l" x="162" y="124">제</text></g>
+        <g transform="translate(0 -1) rotate(-1.2 238 92)"><text class="l" x="238" y="124">교</text></g>
+        <g transform="translate(0 2) rotate(2.2 314 92)"><text class="l" x="314" y="124">류</text></g>
+      </g>
+      <g class="logo-top" fill="#6b3f1d" stroke="#fffaf0" stroke-width="10" paint-order="stroke">
+        <text class="w" x="113" y="34">행복한</text><text class="w" x="200" y="34">사람을</text><text class="w" x="287" y="34">만드는</text>
+      </g>
+      <g class="logo-big" fill="url(#logoFill)" stroke="#6b3f1d" stroke-width="12.8" paint-order="stroke">
+        <g transform="translate(0 -2) rotate(-2.2 86 92)"><text class="l" x="86" y="124">경</text></g>
+        <g transform="translate(0 2) rotate(1.6 162 92)"><text class="l" x="162" y="124">제</text></g>
+        <g transform="translate(0 -1) rotate(-1.2 238 92)"><text class="l" x="238" y="124">교</text></g>
+        <g transform="translate(0 2) rotate(2.2 314 92)"><text class="l" x="314" y="124">류</text></g>
+      </g>
+    </g>
+  </svg></h1>
+  <p class="scene" aria-hidden="true"></p>
+  <section id="gate-box" aria-live="polite"></section>
+  <p class="made">초등 4학년 사회 · 그림은 AI(나노 바나나 3)가 그렸어요</p>
+  <a class="staff" href="./teacher.html?demo=1">선생님 화면 미리 보기</a>
+  <button class="gate-full" type="button" data-full><i class="ic-full"></i><span class="word">전체 화면</span></button>
+</main>
+
+<div id="loading" role="status"><img src="./art/ui-boat.webp" alt=""><p>우리 지역으로 가고 있어요</p></div>
+
+<div id="stage">
+  <div id="hud" hidden></div>
+  <div id="banner" role="status"></div>
+  <div id="panel"></div>
+  <button id="leave" type="button" aria-label="처음 화면으로 나가기">⌂</button>
+  <button id="full" type="button" data-full aria-label="전체 화면"><i class="ic-full"></i></button>
+  <button id="stick" type="button" aria-label="조이스틱 켜기"><i class="ic-stick"></i></button>
+  <div id="offline" role="alert" hidden>연결이 잠깐 끊겼어요. 다시 잇고 있어요.</div>
+</div>
+<!-- 세로로 든 핸드폰과 좁은 창에서 게임 아래 빈 곳에 나온다 -->
+<button id="turn" type="button" data-full><i class="ic-full"></i><b>전체 화면으로 크게 하기</b></button>
+<div id="toasts"></div>
+<noscript>이 게임은 자바스크립트를 켜야 할 수 있어요.</noscript>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>
