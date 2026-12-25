@@ -1404,6 +1404,8 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       get trip() {
         return stage?.trip;
       },
+      // 시험용: 체험에서 지금 눌러야 할 자리들의 화면 좌표(px)
+      hand: () => (hands?.spots() ?? []).map((p) => p.project(camera)).map((p) => [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight]),
       // 시험용: 주인공을 섬 안의 한 자리에 세운다
       place: (id, x, z, ry) => placeHero(id, x, z, ry),
       // 큰 것부터 [이름, 세모 수, 개수]

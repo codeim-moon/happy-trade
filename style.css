@@ -324,7 +324,7 @@ body.touring .ride-memo { visibility: hidden; } /* 산 것은 상자에 들어 �
 
 /* 체험(양털 깎기 같은 손으로 해 보는 일): 가운데는 비우고 위에는 이름과 진행, 아래에는 할 말과 단추만 */
 body.hands #hud, body.hands #banner, body.hands :is(#leave, #full, #stick) { opacity: 0; pointer-events: none; }
-.handson { position: absolute; inset: 0; pointer-events: none; z-index: 9; }
+#stage > .handson { position: absolute; inset: 0; pointer-events: none; z-index: 9; } /* 앞의 `#stage > *`보다 세게 적어야 손짓이 게임 화면에 닿는다 */
 .hands-top, .hands-foot { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; background: var(--paper); border: var(--bd) solid var(--isle); box-shadow: 0 .3rem 0 color-mix(in srgb, var(--isle) 62%, #2c1a0c), var(--lift); }
 .hands-top { top: 1rem; gap: 1rem; border-radius: 2rem; padding: .5rem 1.4rem .6rem; font-size: var(--t-body); font-family: var(--font-round); color: var(--bark-deep); }
 .hands-top > b:first-child { font-size: var(--t-head); }

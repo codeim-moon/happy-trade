@@ -154,7 +154,10 @@ export function createHands(W) {
     s.update(dt, s.time);
   }
 
-  return { open, point, update, close, reskin: () => on && W.skin(on.g), get on() { return !!on; } };
+  // 시험용: 지금 눌러야 할 자리들(세계 좌표)
+  const spots = () => (on ? on.spots.filter((q) => q.ok() && !q.trap).map((q) => q.at.clone().add(on.g.position)) : []);
+
+  return { open, point, update, close, spots, reskin: () => on && W.skin(on.g), get on() { return !!on; } };
 }
 
 const KINDS = {
