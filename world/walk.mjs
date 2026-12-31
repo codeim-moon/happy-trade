@@ -1,6 +1,8 @@
 // 걷기: 섬마다 0.5m 칸으로 갈 수 있는 곳을 적어 두고, 막히면 돌아가는 길을 찾는다(A*).
 import { CENTER, LAND_LINK, OPEN_FROM, dNorm, edgeNorm, lawnAmount, rampAmount, mainDist, shoreKind, onDock, heightAt, MASSIF, massifS } from './geo.mjs';
 
+const within = (dx, dz, r) => r > 0 && dx * dx + dz * dz < r * r; // Math.hypot은 칸 수만 번에서 느리다
+
 // 자리 차지: 건물(네모), 나무·소품(동그라미), 길(선분). 심기와 걷기가 함께 쓴다.
 export class Occupancy {
   constructor() {
@@ -21,11 +23,11 @@ export class Occupancy {
   remove(tag) {
     this.items = this.items.filter((i) => i.tag !== tag);
   }
-  hit(x, z, pad = 0, skip = null) {
-    for (const i of this.items) {
+  hit(x, z, pad = 0, skip = null, items = this.items) {
+    for (const i of items) {
       if (skip && skip(i.tag)) continue;
       if (i.kind === 'c') {
-        if (Math.hypot(x - i.x, z - i.z) < i.r + pad) return i;
+        if (within(x - i.x, z - i.z, i.r + pad)) return i;
       } else if (i.kind === 'r') {
         const dx = x - i.x;
         const dz = z - i.z;
@@ -36,7 +38,7 @@ export class Occupancy {
         const ax = i.x2 - i.x1;
         const az = i.z2 - i.z1;
         const t = Math.min(1, Math.max(0, ((x - i.x1) * ax + (z - i.z1) * az) / Math.max(1e-6, ax * ax + az * az)));
-        if (Math.hypot(x - i.x1 - ax * t, z - i.z1 - az * t) < i.w + pad) return i;
+        if (within(x - i.x1 - ax * t, z - i.z1 - az * t, i.w + pad)) return i;
       }
     }
     return null;
@@ -72,11 +74,12 @@ export function createNav(id, layout, solid) {
   };
   const skipSoft = (tag) => tag === 'path' || tag === 'plaza' || tag === 'soft';
   function rebuild() {
+    const hard = solid.items.filter((i) => !skipSoft(i.tag));
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const x = ORIGIN + (i + 0.5) * CELL;
         const z = ORIGIN + (j + 0.5) * CELL;
-        grid[j * N + i] = land(x, z) && solid.free(x, z, BODY, skipSoft) ? 1 : 0;
+        grid[j * N + i] = land(x, z) && !solid.hit(x, z, BODY, null, hard) ? 1 : 0;
       }
     }
     keepMain();

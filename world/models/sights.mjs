@@ -7,7 +7,7 @@ import { TAU, cbox, Bag, finish, rod, lantern, grassClump, wallBox, sheet } from
 import { ROCKS, railZ, railY } from '../geo.mjs';
 import { hewn, embed, stoneLight, sunny } from '../terrain.mjs';
 import { PuffBatch, addConifer, addBush } from '../plants.mjs';
-import { lay, slab, GRAVEL, PIER } from './rail.mjs';
+import { lay, onLine, slab, GRAVEL, PIER } from './rail.mjs';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
@@ -225,8 +225,8 @@ function carver(o, line) {
   const dMax = Math.max(...line.map(([d]) => d)), hMin = Math.min(...line.map(([, h]) => h)), hMax = Math.max(...line.map(([, h]) => h));
   return (tri) => {
     let rest = tri.map(([x, y, z]) => {
-      const wx = o.x + x, slope = (railZ(wx + 0.05) - railZ(wx - 0.05)) / 0.1;
-      return [x, y, z, (o.z + z - railZ(wx)) / Math.hypot(1, slope), y - railY(wx)];
+      const wx = o.x + x, slope = (railZ(wx + 0.05, o.line) - railZ(wx - 0.05, o.line)) / 0.1;
+      return [x, y, z, (o.z + z - railZ(wx, o.line)) / Math.hypot(1, slope), y - railY(wx, o.line)];
     });
     if ([(p) => p[3] > dMax, (p) => p[3] < -dMax, (p) => p[4] < hMin, (p) => p[4] > hMax].some((far) => rest.every(far))) return [tri];
     const out = [];
@@ -292,7 +292,7 @@ function lining(o, light, rand) {
   const wall = TUNNEL.half + (light ? 0.12 : 0.1);
   const line = archLine(wall, light ? 5 : 8, -0.3).slice(1); // 오른쪽 바닥 → 왼쪽 벽 위(왼쪽 바닥은 아래에서 잇는다)
   line.push([-wall, -0.3]);
-  const point = (x, d, h) => { const wx = o.x + x; return [x, railY(wx) + h, railZ(wx) + d - o.z]; };
+  const point = (x, d, h) => { const wx = o.x + x; return [x, railY(wx, o.line) + h, railZ(wx, o.line) + d - o.z]; };
   const quad = (a, b, c2, d, color) => {
     const dark = 0.44 + 0.5 * smooth(1.5, 5.4, Math.abs((a[0] + c2[0]) / 2));
     for (const [p, q, r] of [[a, b, c2], [a, c2, d]]) {
@@ -346,34 +346,37 @@ const mouth = (a, y, r, ax) => {
 };
 // 바윗장이 얹힐 만큼 겉면을 물린다. 들머리와 풀 턱 둘레는 그대로 둔다
 const bay = (a, y) => -0.34 * smooth(0.1, 0.7, y) * (1 - smooth(5.0, 5.7, y)) * MOUTHS.reduce((k, [c]) => k * smooth(0.5, 0.72, Math.abs(near(a, c))), 1) * (1 - shelf(a) * smooth(2.5, 3.1, y) * (1 - smooth(4, 4.6, y)));
-export function buildTunnelRock({ quality = 'high', puff = null } = {}) {
-  const o = spot('tunnel', 4, 77.4, 6.6);
-  return place(o, 'tunnel-rock', quality, (light, bin) => {
-    const rand = rngOf(light ? 52 : 51);
+// id: 어느 바위인가(geo.mjs의 ROCKS). up이 있으면 굴과 그 위를 그만큼 들어 올리고 밑에 벼랑을 한 층 더 쌓는다
+export function buildTunnelRock({ quality = 'high', puff = null, id = 'tunnel' } = {}) {
+  const o = { line: 0, up: 0, ...spot(id, 4, 77.4, 6.6) }, { up } = o;
+  const low = (y) => Math.max(Math.min(y, 0.75), y - up); // 물가에서 잰 높이 → 들어 올리기 전의 높이
+  const make = (light, bin) => {
+    const rand = rngOf((light ? 52 : 51) + o.line * 10);
     const solid = [], glow = [], fine = [];
-    const prof = [[-1.5, 1.12], [-0.6, 1.05], [0, 1], [0.75, 0.99], [1.6, 0.985], [2.45, 0.965], [3.3, 0.955, 0.25], [3.48, 0.95, 0.25], [4.2, 0.925], [4.95, 0.89], [5.6, 0.845], [6.25, 0.78], [6.9, 0.69], [7.45, 0.57], [7.9, 0.42], [8.25, 0.23]];
+    const prof = [[-1.5, 1.12], [-0.6, 1.05], [0, 1], [0.75, 0.99], [1.6, 0.985], [2.45, 0.965], [3.3, 0.955, 0.25], [3.48, 0.95, 0.25], [4.2, 0.925], [4.95, 0.89], [5.6, 0.845], [6.25, 0.78], [6.9, 0.69], [7.45, 0.57], [7.9, 0.42], [8.25, 0.23]].map(([y, ...f], i) => [i > 2 ? y + up : y, ...f]);
+    if (up) prof.splice(3, 0, [0.85, 0.99], [1.7, 1], [2.55, 0.985], [3.4, 0.995]);
     // 앞뒤(z)는 마음껏 울퉁불퉁하게, 굴 들머리 쪽(x)은 얌전하게
     const skin = crust(o, {
       rows: prof,
-      top: 8.45, segs: light ? 30 : 54, lean: [-0.9, -0.3], seed: 4,
-      wob: (a) => 0.14 + 0.5 * Math.sin(a) ** 2, rough: 0.26, shape: (a, y, r, ax) => crack(a, y) + ledge(a, y) + bay(a, y) + mouth(a, y, r, ax),
-      color: (c, y, a) => c.multiplyScalar(1 + 0.8 * bay(a, y) + 0.4 * crack(a, y)), // 바윗장 사이로 보이는 속은 어둡다
-      turf: (a, y, up) => Math.max(smooth(5.5, 5.95, y + 0.22 * Math.sin(3 * a + 1) + 0.14 * Math.sin(8 * a)) * smooth(0.2, 0.45, up), y > 3.1 && y < 3.6 && shelf(a) > 0.4 ? smooth(0.66, 0.86, up) : 0), carve: carver(o, archLine(TUNNEL.half + 0.26, 8, -0.24)),
+      top: 8.45 + up, segs: light ? 30 : 54, lean: [-0.9, -0.3], seed: 4 + o.line,
+      wob: (a) => 0.14 + 0.5 * Math.sin(a) ** 2, rough: 0.26, shape: (a, wy, r, ax) => { const y = low(wy); return crack(a, y) + ledge(a, y) + bay(a, y) + mouth(a, y, r, ax); },
+      color: (c, wy, a) => c.multiplyScalar(1 + 0.8 * bay(a, low(wy)) + 0.4 * crack(a, low(wy))), // 바윗장 사이로 보이는 속은 어둡다
+      turf: (a, wy, flat) => { const y = low(wy); return Math.max(smooth(5.5, 5.95, y + 0.22 * Math.sin(3 * a + 1) + 0.14 * Math.sin(8 * a)) * smooth(0.2, 0.45, flat), y > 3.1 && y < 3.6 && shelf(a) > 0.4 ? smooth(0.66, 0.86, flat) : 0); }, carve: carver(o, archLine(TUNNEL.half + 0.26, 8, -0.24)),
     });
     // 옆에 붙은 큰 바위들
     const crags = [[4.0, 0.9, 4.1, 1.75, 1.45, 31], [-4.7, 0.5, 3.6, 1.5, 1.2, 32], [-3.6, 0.6, -4.9, 1.45, 1.15, 33], [1.5, 0.7, 5.75, 1.25, 1.3, 34]].map(([x, y, z, r, tall, seed], i) =>
       stone(r, seed, x, y, z, { squash: tall, light, ry: i * 1.7 }));
     solid.push(skin, ...crags);
     // 겉면의 바윗장: 굴이 지나는 자리와 쌓은 돌, 풀이 얹힌 턱은 비운다
-    solid.push(...clad(skin, { from: 0.1, to: 5.7, sizes: light ? [[0.85, 1.45], [0.5, 0.8]] : [[0.68, 1.3], [0.42, 0.75]], light, seed: 57, skip: (a, q) => {
+    solid.push(...clad(skin, { from: 0.1, to: 5.7 + up, sizes: light ? [[0.85, 1.45], [0.5, 0.8]] : [[0.68, 1.3], [0.42, 0.75]], light, seed: 57, skip: (a, q) => {
       let lo = 9, hi = -9;
       for (let i = 0; i < q.count; i++) {
-        const wx = o.x + q.getX(i), y = q.getY(i), h = y - railY(wx);
-        if (Math.abs(o.z + q.getZ(i) - railZ(wx)) < 2.6 && h > -0.9 && h < 4.6) return true;
+        const wx = o.x + q.getX(i), y = q.getY(i), h = y - railY(wx, o.line);
+        if (Math.abs(o.z + q.getZ(i) - railZ(wx, o.line)) < 2.6 && h > -0.9 && h < 4.6) return true;
         lo = Math.min(lo, y);
         hi = Math.max(hi, y);
       }
-      return shelf(a) > 0.2 && lo < 3.3 && hi > 3.5;
+      return shelf(a) > 0.2 && lo < 3.3 + up && hi > 3.5 + up;
     } }));
     // 물가의 바위
     const foot = [[0.5, 0.95], [1.05, 0.75], [1.9, 0.9], [2.45, 0.7], [4.0, 0.75], [4.75, 1.05], [5.35, 0.7]];
@@ -411,12 +414,13 @@ export function buildTunnelRock({ quality = 'high', puff = null } = {}) {
     }
     // 풀밭 가장자리에서 바위로 늘어지는 풀
     if (!light) for (let i = 0; i < 20; i++) {
-      const [x, , z] = skin.userData.skin((i / 20) * TAU + rand() * 0.2, 5.75 + rand() * 0.35);
+      const [x, , z] = skin.userData.skin((i / 20) * TAU + rand() * 0.2, 5.75 + up + rand() * 0.35);
       fine.push(...moved(grassClump(i + 25, 0.36, GREEN), x, dropOn([skin], x, z) - 0.05, z));
     }
     if (!light) for (const [i, x, z] of [[1, -1.6, 5.4], [2, -2.9, 5.1], [3, -0.4, 5.6], [4, 2.0, -5.3]]) fine.push(...moved(grassClump(i + 21, 0.3, GREEN), x, dropOn(land, x, z) - 0.04, z));
     return { solid, glow, fine };
-  }, { anchor: 11.2, size: [o.r * 2, o.r * 2], hole: [TUNNEL.half * 2, CROWN] }, puff);
+  };
+  return onLine(o.line, () => place(o, `${id}-rock`, quality, make, { anchor: 11.2 + up, size: [o.r * 2, o.r * 2], hole: [TUNNEL.half * 2, CROWN] }, puff));
 }
 
 // ── 등대 ───────────────────────────────────────────────────────────────

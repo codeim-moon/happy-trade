@@ -4,6 +4,7 @@ import { THREE, PAL, MAT, orb, drum, torus, lathe, at, paint, rngOf, pick, merge
 import { cbox, sheet, gable, Bag, finish, tiledRoof, plank, post, rope, rod, litWindow, stoneRing, lantern, TAU, shutter, produce, pottedPlant, lanternLite, basket, nailHeads, wallBox, shadeBand, decal, poly, curtains, ivy, mossTuft, grassClump, hangBoard, scroll, bulb, roofTile, bloom, leafClump } from './parts.mjs';
 import { itemBag, buildItem, crateParts, JOB_NAMES } from './items.mjs';
 import { buildFlock } from './farm.mjs';
+import { TOWN } from './town.mjs'; // 서로 부르므로 함수 안에서만 읽는다
 import { BUILD_SCALE, SIDE } from '../geo.mjs';
 
 const W = PAL.wood;
@@ -455,20 +456,23 @@ export function barrelFine(s = 1) {
 }
 
 // ── 일터 ───────────────────────────────────────────────────────────
-// 특산물에 따라 모습이 다르다: 물건은 공장, 사람은 학교, 이불은 양 목장, 농부는 과수원. 지붕 빛깔은 섬을 따른다. 규칙의 표(engine.mjs의 placeOf)와 같은지는 시험이 본다.
-const KIND = { blanket: 'ranch', farmer: 'orchard' };
+// 특산물마다 1차시에 지은 건물과 같은 모습이다. 표에 없는 물건은 공장, 사람은 학교. 규칙의 표(engine.mjs의 placeOf)와 같은지는 시험이 본다(그래서 한 줄로 둔다).
+const KIND = { lunchbox: 'lunch', blanket: 'ranch', doctor: 'clinic', farmer: 'orchard', flowerpot: 'garden', tshirt: 'weave', scientist: 'starlab', lifeguard: 'pool', bicycle: 'bike', campchair: 'camp', musician: 'hall', festival: 'plaza', picturebook: 'library', dogtoy: 'dogpark', builder: 'wood', busdriver: 'bus' };
 export const kindOf = (icon) => KIND[icon] ?? (JOB_NAMES.includes(icon) ? 'school' : 'factory');
 export function buildWorkshop(island = 'A', icon = null) {
   const id = PAL.roof[island] ? island : 'A';
   icon ??= DEFAULT_ICON[id];
   return finish(`workshop:${id}:${icon}`, () => {
     const bag = new Bag();
-    const { extra, ...data } = WORKSHOP[kindOf(icon)](bag, id, icon);
+    const kind = kindOf(icon);
+    const { extra, ...data } = WORKSHOP[kind]?.(bag, id, icon) ?? flatOf(TOWN[kind](bag));
     return { bag, data: { size: [6, 5], ...data, name: 'workshop', island: id, icon }, extra };
   }, { swap: true });
 }
+const flatOf = ({ data, extra }) => ({ ...data, extra });
 
 const WORKSHOP = {
+  lunch: (...args) => WORKSHOP.factory(...args), // 도시락 공장은 섬의 지붕 빛깔을 따른다
   // 물건을 만드는 공장: 벽돌 공장 앞에 벨트가 돌고 그 위로 물건이 줄지어 나온다
   factory(bag, id, icon) {
     const { data, extra } = brickHall(bag, id);
@@ -966,13 +970,14 @@ function sheepAt(n, x, z, hx, hz) {
 }
 
 // ── 하나 더 짓기 ───────────────────────────────────────────────────────
-// 특산물에 맞는 것을 하나 더: 공장, 학교, 양 우리, 새 귤밭
+// 특산물에 맞는 것을 하나 더: 공장, 학교, 양 우리, 새 귤밭. 나머지는 같은 건물을 한 채 더
 export function buildFactory({ island = 'A', icon = null } = {}) {
   const id = PAL.roof[island] ? island : 'A';
   const kind = kindOf(icon ?? DEFAULT_ICON[id]);
   return finish(`more:${kind}:${kind === 'factory' ? '' : id}`, () => {
     const bag = new Bag();
-    return YARD[kind]?.(bag, id) ?? brickHall(bag, id, kind === 'school');
+    if (YARD[kind]) return YARD[kind](bag, id);
+    return ['lunch', 'factory', 'school'].includes(kind) ? brickHall(bag, id, kind === 'school') : { bag, ...TOWN[kind](bag) };
   }, { swap: true });
 }
 const YARD = {
@@ -1437,3 +1442,6 @@ export function buildBoat({ island = 'A', cargo = 2 } = {}) {
     };
   }, { swap: true });
 }
+
+// 마을 시설(town.mjs)이 함께 쓰는 조각
+export { WORKSHOP, cottage, cottageFine, door, doorMat, chimney, aFrameSign, dressedWindow, windowHood, fineCrate };

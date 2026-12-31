@@ -2,6 +2,8 @@
 // 화면·서버·시험이 이 파일 하나를 함께 쓴다. 화면이나 시계를 건드리지 않는 순수 함수만 둔다.
 // 상태는 평범한 객체(JSON)이고, act(state, action)은 새 상태를 돌려준다. 규칙에 어긋나면 RuleError를 던진다.
 
+import { josa } from './ko.mjs';
+
 export const IDS = ['A', 'B', 'C', 'D'];
 
 export const TRAITS = [
@@ -17,15 +19,30 @@ export const RULES = Object.freeze({
   starCoins: 4, // 처음 받는 동전. 성질 한 단계(별 하나)에 동전 하나
   starMin: 1,
   starMax: 3,
-  price: 1, // 이웃 것 하나의 값
-  factory: 6, // 공장 값. 다음 턴부터 네 섬에 하나씩 더 만든다
+  price: 1, // 이웃 것 하나의 값(알뜰한 것)
+  factory: 4, // 공장 값(12/30 저녁 6 → 4: 동전이 파는 것으로만 생기게 바꾸면서 다시 맞췄다. 표는 tools/shop.mjs). 다음 턴부터 네 섬에 하나씩 더 만든다
   factoryMax: 2,
   lab: 5, // 연구소 값. 성질 하나에 별 하나를 더 붙인다
-  helpMoney: 6, // 복구 모금함 칸 수. 돈을 고른 섬들이 고르게 나눠 채운다
+  labPlain: 4, // 성질을 쓰지 않는 판의 연구소 값. 더 좋아져서 손님이 하나에 동전을 하나씩 더 낸다
+  helpMoney: 4, // 복구 모금함 칸 수. 돈을 고른 섬들이 고르게 나눠 채운다
   residents: 8, // 한 섬 주민 수. 네 섬이면 32명
 });
 
-// 열두 가지 행복. 저마다 물건 하나와 사람 하나가 있다(반이 네 가지를 고른다).
+// 이웃 가게의 물건 세 가지(번호 1~3). price: 하나의 값. 좋은 것일수록 받은 주민이 하트를 더 준다(joy 1~3).
+// 동전은 우리 것을 팔아야만 생기고 하트는 주민을 도와야만 생긴다(12/30 선생님). 하루에 버는 동전이 3개쯤이라 비싼 것만 사면 다른 주민 것을 못 사고 일터도 못 짓는다. 값은 tools/shop.mjs로 견주어 정했다.
+// 사람은 얼마나 익숙한가로 나눈다(person): 초보 버스 기사, 베테랑 버스 기사, 고급 버스 기사(12/30 선생님). 값은 고르기 전부터 늘 보인다
+export const GRADES = [
+  null,
+  { id: 1, name: '알뜰', person: '초보', price: RULES.price },
+  { id: 2, name: '좋은', person: '베테랑', price: 2 },
+  { id: 3, name: '최고급', person: '고급', price: 3 },
+];
+
+// 등급 뒤에 붙일 짧은 이름. 없으면 특산물 이름 그대로
+const SHORT = { farmer: '농부', builder: '기술자', lifeguard: '안전 요원', scientist: '과학자' };
+export const gradeName = (product, n) => (product.as === 'person' ? `${GRADES[n].person} ${SHORT[product.icon] ?? product.name}` : `${GRADES[n].name} ${product.name}`);
+
+// 열두 가지 행복. 저마다 물건 하나와 사람 하나가 있다. 수의사는 의사와 겹쳐서 뺐다(12/30 선생님). 그래서 '동물과 함께하는'에는 물건만 있다.
 export const JOYS = [
   { id: 'full', name: '배부른', goods: ['lunchbox', '도시락'], person: ['farmer', '과수원 농부'] },
   { id: 'healthy', name: '건강한', goods: ['sneakers', '운동화'], person: ['doctor', '의사'] },
@@ -36,18 +53,24 @@ export const JOYS = [
   { id: 'clean', name: '깨끗한', goods: ['soap', '비누'], person: ['cleaner', '청소 전문가'] },
   { id: 'stylish', name: '멋있는', goods: ['tshirt', '티셔츠'], person: ['hairdresser', '미용사'] },
   { id: 'together', name: '함께하는', goods: ['campchair', '캠핑 의자'], person: ['festival', '축제 진행자'] },
-  { id: 'nature', name: '자연을 느끼는', goods: ['flowerpot', '꽃 화분'], person: ['forestguide', '숲 해설사'] },
+  { id: 'nature', name: '자연을 느끼는', goods: ['flowerpot', '꽃 화분'], person: ['scientist', '과학자 선생님'] },
   { id: 'free', name: '마음껏 다니는', goods: ['bicycle', '자전거'], person: ['busdriver', '버스 기사'] },
-  { id: 'animal', name: '동물과 함께하는', goods: ['dogtoy', '강아지 장난감'], person: ['vet', '수의사'] },
+  { id: 'animal', name: '동물과 함께하는', goods: ['dogtoy', '강아지 장난감'] },
 ];
 const JOY = Object.fromEntries(JOYS.map((j) => [j.id, j]));
 
-export const DEFAULT_PICKS = {
-  A: { joy: 'full', as: 'goods' },
-  B: { joy: 'comfy', as: 'goods' },
-  C: { joy: 'healthy', as: 'person' },
-  D: { joy: 'full', as: 'person', climate: 'hot' },
+// 지역마다 네 가지, 모두 열여섯 가지 특산물(12/30 선생님). 1차시에 지은 건물(village.mjs의 BUILDINGS)이 특산물을 정하고, 몇 번째 묶음인지가 그 건물의 세트이다.
+// 우리나라 지역을 본떴다(근거는 docs/조사.md). 앞의 두 지역은 물건, 뒤의 두 지역은 사람이라 어느 묶음에서도 물건 둘, 사람 둘이다
+export const SPECIALS = {
+  A: [['full', '들이 넓어서 쌀이 많이 나요'], ['nature', '들길마다 꽃이 길게 피어요'], ['free', '땅이 넓고 평평해서 자전거 타기 좋아요'], ['learning', '재미있는 용 이야기가 전해 내려와요']],
+  B: [['comfy', '풀밭이 넓어서 양이 많아요'], ['stylish', '볕이 좋아서 목화가 잘 자라요'], ['together', '바닷가에 쉬러 오는 사람이 많아요'], ['animal', '영리한 진돗개가 많이 살아요']],
+  C: [['healthy', '산에서 몸에 좋은 약초가 많이 나요'], ['nature', '산이 높고 공기가 맑아서 별이 잘 보여요'], ['joyful', '여름마다 산속에서 음악회가 열려요'], ['comfy', '곧게 자란 소나무가 많아서 집을 잘 고쳐요']],
+  D: [['full', '날씨가 따뜻해서 귤이 잘 자라요'], ['safe', '바다에서 물놀이를 많이 해요'], ['together', '가을마다 큰 축제가 열려요'], ['free', '바닷가 길을 따라 버스가 달려요']],
 };
+// 이 지역에서 그 특산물이 나는 까닭. 표에 없는 짝(반에서 닮은 곳을 다른 모둠이 먼저 맡았거나, 선생님이 따로 고른 것)이면 빈 글
+export const landReason = (id, product) => SPECIALS[id].find(([joy]) => joy === product.joy)?.[1] ?? '';
+export const picksOf = (kind = 0) => Object.fromEntries(IDS.map((id) => [id, { joy: (SPECIALS[id][kind] ?? SPECIALS[id][0])[0], as: id < 'C' ? 'goods' : 'person', ...(id === 'D' ? { climate: 'hot' } : {}) }]));
+export const DEFAULT_PICKS = picksOf(0);
 
 // 섬의 기후 네 가지. 섬의 모습(땅, 나무, 눈, 모래)만 바꾸고 숫자 규칙은 그대로다.
 // 고르지 않은 섬은 따뜻한 곳이다. term은 선생님 화면에만 쓰는 교과 용어.
@@ -68,27 +91,30 @@ export const ISLANDS = {
   C: { name: '대관골', kind: 'land', like: '강원 대관령', color: '#2F7D4F', theme: 'forest' },
   D: { name: '서귤섬', kind: 'isle', like: '제주 서귀포', color: '#9A5BB5', theme: 'beach' },
 };
-// 이웃마다 가는 방법이 다르다: 지평들–대관골은 산을 넘는 산길('road' 트럭), 지평들–목솜섬은 바다 위 기찻길('rail' 기차), 나머지는 뱃길('sea' 배).
+// 이웃마다 가는 방법이 다르다: 트럭('road')은 지평들–대관골 산길과 목솜섬–서귤섬 다리, 기차('rail')는 지평들–목솜섬과 대관골–서귤섬, 배('sea')는 나머지 두 짝.
 // 길 종류는 글과 그림만 가른다. 동전, 별, 만드는 수, 지진, 돕기 규칙은 길과 상관없이 같다.
 export const LAND_LINK = ['A', 'C'];
-export const RAIL_LINK = ['A', 'B'];
-const joined = (pair, a, b) => a !== b && pair.includes(a) && pair.includes(b);
-export const wayOf = (a, b) => (joined(LAND_LINK, a, b) ? 'road' : joined(RAIL_LINK, a, b) ? 'rail' : 'sea');
-// 길마다 부르는 말과 그림. 화면의 글은 모두 여기서 가져간다. spot: 3D 세계에서 타는 곳의 이름
+// 지역마다 트럭으로 갈 곳 하나, 기차로 갈 곳 하나, 배로 갈 곳 하나(12/30 선생님). 두 곳씩 짝이다
+const PAIRS = { road: ['AC', 'BD'], rail: ['AB', 'CD'], sea: ['AD', 'BC'] };
+export const wayOf = (a, b) => Object.keys(PAIRS).find((w) => PAIRS[w].includes([a, b].sort().join('')));
 export const WAYS = {
-  road: { id: 'road', ride: '트럭', path: '산길', place: '트럭 타는 곳', spot: 'truck', art: 'ui-truck', go: '트럭으로 산을 넘어요', none: '아직 트럭이 없어요.', cut: '산길이 막혔어요', broken: '산길이 막혀서 트럭이 갈 수 없어요.' },
-  rail: { id: 'rail', ride: '기차', path: '기찻길', place: '기차역', spot: 'station', art: 'ui-train', go: '기차로 바다를 건너요', none: '아직 기차가 없어요.', cut: '기찻길이 끊겼어요', broken: '기찻길이 끊겨서 기차가 갈 수 없어요.' },
-  sea: { id: 'sea', ride: '배', path: '뱃길', place: '선착장', spot: 'dock', art: 'ui-boat', go: '배로 가요', none: '아직 배가 없어요.', cut: '선착장이 부서졌어요', broken: '선착장이 부서져서 배를 댈 수 없어요.' },
+  road: { id: 'road', look: 'road', ride: '트럭', path: '산길', place: '트럭 타는 곳', spot: 'truck', art: 'ui-truck', go: '트럭으로 산을 넘어요', none: '아직 트럭이 없어요.', cut: '산길이 막혔어요', broken: '산길이 막혀서 트럭이 못 가요.' },
+  rail: { id: 'rail', look: 'rail', ride: '기차', path: '기찻길', place: '기차역', spot: 'station', art: 'ui-train', go: '기차로 바다를 건너요', none: '아직 기차가 없어요.', cut: '기찻길이 끊겼어요', broken: '기찻길이 끊겨서 기차가 못 가요.' },
+  sea: { id: 'sea', look: 'sea', ride: '배', path: '뱃길', place: '선착장', spot: 'dock', art: 'ui-boat', go: '배로 가요', none: '아직 배가 없어요.', cut: '선착장이 부서졌어요', broken: '선착장이 부서져서 배를 댈 수 없어요.' },
 };
-// 그 지역에서 나가는 길(산길, 기찻길, 뱃길 차례)과 타는 것의 이름
-export const waysFrom = (id) => Object.values(WAYS).filter((w) => IDS.some((k) => k !== id && wayOf(id, k) === w.id));
-const RIDES = { A: '트럭, 기차, 배', B: '기차와 배', C: '트럭과 배', D: '배' };
-export const ridesOf = (id) => RIDES[id];
-const PATHS = { A: '산길, 기찻길, 뱃길', B: '기찻길과 뱃길', C: '산길과 뱃길', D: '뱃길' };
-export const pathsOf = (id) => PATHS[id];
+// 친구 촌장에게 초대받아 갈 때만 타는 비행기(12/31 선생님: "아이들간 교류는 비행기를 타고가"). 어느 지역이든 선착장 옆 물에서 뜨고 내린다.
+// 평소 길 셋(WAYS)에는 넣지 않는다: 물건을 구하러 가는 길과 손님이 오는 길은 그대로 트럭·기차·배다
+export const SKY = { id: 'air', look: 'air', ride: '비행기', path: '하늘길', place: '비행기 타는 곳', spot: 'dock', art: 'ui-plane', go: '비행기로 하늘을 날아요', none: '아직 비행기가 없어요.', cut: '선착장이 부서졌어요', broken: '선착장이 부서져서 비행기가 뜰 수 없어요.' };
+// 두 섬(B·D) 사이의 트럭은 산길 대신 바다 위 다리로 간다
+const BRIDGE = { ...WAYS.road, look: 'bridge', path: '다리', go: '트럭으로 바다 위 다리를 건너요', cut: '다리가 막혔어요', broken: '다리가 막혀서 트럭이 못 가요.' };
+const roadOf = (id) => (LAND_LINK.includes(id) ? WAYS.road : BRIDGE);
+export const wayTo = (a, b) => { const w = wayOf(a, b); return w === 'road' ? roadOf(a) : WAYS[w]; };
+// 그 지역에서 나가는 길 셋(트럭, 기차, 배 차례)과 이름
+export const waysFrom = (id) => [roadOf(id), WAYS.rail, WAYS.sea];
+export const ridesOf = () => '트럭, 기차, 배';
+export const pathsOf = (id) => `${roadOf(id).path}, 기찻길, 뱃길`;
 // 우리 지역에 지진이 나서 아무 데도 못 갈 때
-const STUCK = { A: '산길도 기찻길도 뱃길도 막혀서 갈 수 없어요.', B: '기찻길이 끊기고 선착장도 부서져서 갈 수 없어요.', C: '산길이 막히고 선착장도 부서져서 갈 수 없어요.', D: '우리 선착장이 부서져서 배가 뜰 수 없어요.' };
-export const stuckAt = (id) => STUCK[id];
+export const stuckAt = (id) => `${roadOf(id).path}도 기찻길도 뱃길도 막혀서 갈 수 없어요.`;
 
 // 주민 여덟 명. 섬마다 여덟 종류가 하나씩 있다. 이름은 이야기 속 이름이고 학생 이름이 아니다.
 const PEOPLE = {
@@ -97,12 +123,14 @@ const PEOPLE = {
   C: [['도토리', 'boy'], ['이끼 할아버지', 'grandpa'], ['솔방울 이모', 'auntie'], ['다람 형', 'bro'], ['고사리 할머니', 'granny'], ['버들이', 'girl'], ['너구리 아저씨', 'uncle'], ['새싹 누나', 'sis']],
   D: [['조개 이모', 'auntie'], ['파도', 'boy'], ['소라 할머니', 'granny'], ['갈매기 아저씨', 'uncle'], ['산호 누나', 'sis'], ['모래 형', 'bro'], ['물결이', 'girl'], ['등대 할아버지', 'grandpa']],
 };
+// 말투 네 가지. 주민은 촌장(아이)에게 말하듯이 이야기한다
+export const voiceOf = (type) => ({ granny: 'elder', grandpa: 'elder', uncle: 'grown', auntie: 'grown', bro: 'young', sis: 'young' }[type] ?? 'kid');
 // 주민이 하는 말. 좋아하는 성질을 바로 말하지 않고 넌지시 말한다. 아이가 읽고 알아맞힌다.
 export const WISHES = {
-  look: ['색이 곱고 모양이 예쁘면 하루 종일 기분이 좋아.', '남들이 “와, 예쁘다!” 하고 돌아보면 신이 나.', '반짝반짝 빛나고 모양이 예쁜 게 최고야.'],
-  skill: ['꼼꼼하게 잘 만들었는지부터 살펴보게 돼.', '아무나 못 하는 뛰어난 실력을 보면 감탄이 나와.', '대충 한 건 싫어. 제대로 잘한 게 좋아.'],
-  cozy: ['몸도 마음도 푹 쉴 수 있으면 좋겠어.', '폭신하고 부드러우면 마음이 놓여.', '긴장이 풀리고 느긋해지는 게 제일이야.'],
-  fun: ['깔깔 웃을 수 있으면 그걸로 충분해!', '심심한 건 딱 질색이야. 두근두근해야지.', '다음에 무슨 일이 생길지 궁금한 게 좋아.'],
+  look: { elder: '촌장님, 나는 고운 게 좋아요. 색이 예쁘면 하루 종일 기분이 좋거든요.', grown: '촌장님~ 저는 예쁜 것만 보면 발이 딱 멈춰요. 모양이 고와야 손이 가요!', young: '촌장님! 사람들이 “우아, 예쁘다!” 하고 돌아보는 거, 저는 그런 게 좋아요.', kid: '촌장님~ 반짝반짝 예쁜 거요! 저는 그게 최고예요!' },
+  skill: { elder: '촌장님, 대충 한 것은 금방 티가 나요. 나는 꼼꼼하게 한 게 좋더라고요.', grown: '촌장님~ 저는 구석구석 살펴봐요. 꼼꼼하게 제대로 한 게 좋거든요.', young: '촌장님! 아무나 못 하는 실력 있잖아요? 그런 걸 보면 입이 떡 벌어져요.', kid: '촌장님~ 진짜 잘하는 걸 보면 “우아!” 소리가 저절로 나와요!' },
+  cozy: { elder: '촌장님, 나이가 드니 푹 쉬는 게 제일이에요. 몸이 편해야 해요.', grown: '촌장님~ 요즘 너무 바빴어요. 마음 놓고 푹 쉬고 싶어요.', young: '촌장님! 저는 부드럽고 포근한 게 좋아요. 긴장이 스르르 풀리거든요.', kid: '촌장님~ 포근하면 잠이 솔솔 와요. 저는 그럴 때가 좋아요!' },
+  fun: { elder: '촌장님, 나는 깔깔 웃을 일만 있으면 돼요. 허허!', grown: '촌장님~ 날마다 똑같으면 심심하잖아요. 웃을 일이 많으면 좋겠어요.', young: '촌장님! 심심한 건 딱 질색이에요. 두근두근해야죠!', kid: '촌장님~ 다음엔 뭐가 나올까 궁금한 거요! 그런 게 신나요!' },
 };
 
 export class RuleError extends Error {
@@ -142,26 +170,30 @@ export const sum = (list) => list.reduce((a, b) => a + b, 0);
 
 export function productOf(pick) {
   const joy = JOY[pick?.joy];
-  if (!joy || (pick.as !== 'goods' && pick.as !== 'person')) deny('pick', '특산물 네 가지를 다시 골라 주세요.');
+  if (!joy || !['goods', 'person'].includes(pick.as) || !joy[pick.as]) deny('pick', '특산물 네 가지를 다시 골라 주세요.');
   const [icon, name] = joy[pick.as];
   return { joy: joy.id, joyName: joy.name, as: pick.as, icon, name };
 }
 
-// 특산물이 나는 곳. 물건은 공장, 사람은 학교이고, 이불은 양 목장, 과수원 농부는 과수원이다. 이름과 그림만 다르고 규칙과 값은 같다.
-// keeper: 그곳에서 맞아 주는 사람(물건일 때), from: 무엇으로 만드는지, made: 하나 더 지었을 때 하는 말
+// 특산물이 나는 곳: 1차시에 지은 건물과 이름, 그림이 같다(village.mjs의 BUILDINGS. 시험이 맞춰 본다). 규칙과 값은 모두 같다.
+// 표에 없는 특산물(선생님이 따로 고르는 운동화 등)은 물건이면 공장, 사람이면 학교에서 난다.
+// keeper: 그곳에서 맞아 주는 사람(물건일 때), made: 하나 더 지었을 때 하는 말
+const place = (id, name, keeper = null, art = `town-${id}`) => ({ id, name, art, keeper, made: `${josa(name, '을')} 하나 더 지었어요!` });
 const PLACES = {
-  goods: { id: 'factory', name: '공장', art: 'ui-factory', keeper: '공장 이모', made: '공장을 지었어요!' },
-  person: { id: 'school', name: '학교', art: 'goods-picturebook', made: '학교를 지었어요!' },
-  blanket: { id: 'ranch', name: '양 목장', art: 'ui-sheep', keeper: '목장 이모', from: '양털로', made: '양 목장을 넓혔어요!' },
-  farmer: { id: 'orchard', name: '과수원', art: 'ui-orchard', made: '과수원을 넓혔어요!' },
+  goods: place('factory', '공장', '공장 이모', 'ui-factory'), person: place('school', '학교', null, 'goods-picturebook'),
+  lunchbox: place('lunch', '도시락 공장', '도시락 이모'), blanket: place('ranch', '양 목장', '목장 이모'), doctor: place('clinic', '병원'), farmer: place('orchard', '과수원'),
+  flowerpot: place('garden', '꽃 농원', '꽃 이모'), tshirt: place('weave', '옷 공방', '옷 이모'), scientist: place('starlab', '별빛 과학관'), lifeguard: place('pool', '물놀이장'),
+  bicycle: place('bike', '자전거 공방', '자전거 이모'), campchair: place('camp', '캠핑장', '캠핑 이모'), musician: place('hall', '음악당'), festival: place('plaza', '축제 마당'),
+  picturebook: place('library', '도서관', '책 이모'), dogtoy: place('dogpark', '강아지 공원', '강아지 이모'), builder: place('wood', '목공소'), busdriver: place('bus', '버스 정류장'),
 };
 export const placeOf = (product) => PLACES[product.icon] ?? PLACES[product.as];
 
 // 물건 둘, 사람 둘. 그래야 한 번에 물건 교류와 사람 교류를 함께 겪는다.
-export function checkPicks(picks) {
+// mix: 반에서 아이들이 지은 건물로 정해진 네 가지는 셋과 하나가 될 수도 있어서, 그때는 이 둘씩을 따지지 않는다
+export function checkPicks(picks, mix = true) {
   const list = IDS.map((id) => productOf(picks[id]));
   if (new Set(list.map((p) => p.icon)).size !== 4) deny('pick-same', '서로 다른 특산물 네 가지를 골라 주세요.');
-  if (list.filter((p) => p.as === 'goods').length !== 2) deny('pick-mix', '물건 두 가지, 사람 두 가지로 골라 주세요.');
+  if (mix && list.filter((p) => p.as === 'goods').length !== 2) deny('pick-mix', '물건 두 가지, 사람 두 가지로 골라 주세요.');
   // 기후는 안 골라도 된다(예전 저장 파일에는 없다). 골랐다면 네 가지 가운데 하나여야 한다.
   for (const id of IDS) if (picks[id].climate != null && !CLIMATE[picks[id].climate]) deny('pick-climate', '지역의 기후를 다시 골라 주세요.');
   return true;
@@ -176,7 +208,7 @@ const WANTS = [[0], [1, 2], [1], [2], [0, 1], [0, 2], [1, 2], [0, 1]];
 const POPULAR = [12, 10, 6, 4];
 
 export function createState({ seed = 1, picks = DEFAULT_PICKS, players = { A: 4, B: 4, C: 4, D: 4 } } = {}) {
-  checkPicks(picks);
+  checkPicks(picks, false);
   const rand = rng(seed);
   const order = shuffle(TRAIT_IDS, rand);
   // 섬마다 8명. 네 섬을 합치면 12·10·6·4가 되고, 섬마다 가장 많은 성질은 서로 다를 수 있다.
@@ -201,7 +233,6 @@ export function createState({ seed = 1, picks = DEFAULT_PICKS, players = { A: 4,
     const twin = mixed.indexOf(front[0]);
     if (twin > 2) [mixed[1], mixed[twin]] = [mixed[twin], mixed[1]];
     const line = [...mixed.slice(0, 1), front[0], ...mixed.slice(1)];
-    const says = {};
     islands[id] = {
       id,
       product: productOf(picks[id]),
@@ -217,14 +248,13 @@ export function createState({ seed = 1, picks = DEFAULT_PICKS, players = { A: 4,
       bought: { A: 0, B: 0, C: 0, D: 0 },
       noBuild: false,
       residents: line.map((fav, k) => {
-        const n = (says[fav] = (says[fav] ?? -1) + 1);
         return {
           id: `${id}${k + 1}`,
           name: PEOPLE[id][k][0],
           type: PEOPLE[id][k][1],
           fav,
           needs: IDS.filter((to) => to === id || WANTS[k].some((w) => IDS[(i + hops[w]) % 4] === to)), // 있어야 행복해지는 것(지역 이름표)
-          say: WISHES[fav][n % WISHES[fav].length],
+          say: WISHES[fav][voiceOf(PEOPLE[id][k][1])],
           met: false,
           happy: 0, // 행복해진 턴 번호. 0이면 아직
           got: [],
@@ -261,13 +291,36 @@ export const starsUsed = (stars) => sum(TRAIT_IDS.map((t) => stars[t] - RULES.st
 export const totalHappy = (s) => sum(IDS.map((id) => s.islands[id].happy));
 export const goal = () => RULES.residents * 4;
 export const canSail = (s, from, to) => s.trade && from !== to && !isBroken(s, from) && !isBroken(s, to);
+// 사는 쪽이 움직인다: 이웃은 우리 것을 사러 오고, 우리는 이웃 것을 사러 간다.
+// 오늘 우리 지역에 와서 아직 사 가지 않은 이웃 손님. 길이 끊긴 지역에서는 오지 못한다.
+export const guestsOf = (s, id) => (s.step === 'turn' ? others(id).filter((k) => canSail(s, id, k) && !(s.islands[id].served?.[k] > 0)) : []);
 
 // 오늘 누구를 행복하게 할 수 있나. 상자에 든 것과 아직 안 간 이웃에서 구해 올 수 있는 것으로 가장 많이 고른다.
 // 같은 수라면 이미 만난 주민, 덜 돌아다녀도 되는 주민, 적게 필요한 주민, 앞의 주민이 먼저다. fetch는 이웃마다 더 구해 올 수.
-export function planServe(s, id) {
-  const { stock, bought, residents } = s.islands[id];
+// 동전도 없고 동전을 낼 손님도 없으면 더 사 올 수 없다(isBroke). rich면 그것을 따지지 않고, 동전이 있었다면 누구를 도왔을지 본다
+// 성질(멋·솜씨·편안함·재미)과 별 붙이기를 쓰지 않는 판(12/30 선생님: "너무 복잡해"). 혼자 해 보기는 모두 이 판이다.
+// 특산물은 네 성질이 똑같은 것으로 두고, 연구소 한 곳이 한꺼번에 더 좋게 만든다. 주민은 좋아하는 성질 대신 필요한 것을 말한다(wantOf)
+export function makePlain(s) {
+  s.plain = true;
+  for (const id of IDS) {
+    Object.assign(s.islands[id], { stars: Object.fromEntries(TRAIT_IDS.map((t) => [t, 2])), starsLocked: true });
+    const [, r, , last] = s.islands[id].residents; // 처음에는 두 가지 부탁이 이어지고 갈수록 세 가지 부탁이 온다
+    [r.needs, last.needs] = [last.needs, r.needs];
+  }
+  return s;
+}
+// 오늘 그 이웃에게서 더 사 올 수 있는 수. 한 명씩 부탁을 들어주는 판(plain)은 이웃이 만든 만큼 여러 번 다녀올 수 있고, 아니면 하루 한 번이다
+export const roomOf = (s, id, k) => { const n = s.islands[id].bought[k]; return s.plain ? Math.max(0, makes(s, k) - n) : n ? 0 : makes(s, k); };
+export const sellPrice = (s, id) => RULES.price + s.islands[id].labs; // 손님이 우리 것 하나에 내는 동전. 연구소를 지으면 하나 는다
+export const heartsOf = (land) => sum(land.residents.map((r) => (r.happy ? r.joy ?? 1 : 0))); // 우리 마을이 모은 하트
+export const labPrice = (s) => (s.plain ? RULES.labPlain : RULES.lab);
+export const wantOf = (r, id) => r.needs.find((k) => k !== id) ?? id; // 처음 만났을 때 말하는 필요한 것. 이웃에만 있는 것이다
+export const isBroke = (s, id) => s.trade && s.islands[id].coins < RULES.price && !guestsOf(s, id).length;
+export function planServe(s, id, rich = false) {
+  const { stock, residents } = s.islands[id];
   const short = (left) => Object.fromEntries(IDS.map((k) => [k, Math.max(0, -left[k])])); // left: 상자에서 쓸 것을 뺀 수. 모자라면 0보다 작다
-  const more = (k) => (canSail(s, id, k) && !bought[k] ? makes(s, k) : 0);
+  const stuck = !rich && isBroke(s, id);
+  const more = (k) => (!stuck && canSail(s, id, k) ? roomOf(s, id, k) : 0);
   let best = { score: 0, group: [], fetch: short(stock) };
   const add = (from, group, left) => {
     const fetch = short(left);
@@ -335,6 +388,20 @@ export function act(state, action) {
 
 const needStep = (s, ...steps) => steps.includes(s.step) || deny('step', '지금은 할 수 없어요. 조금만 기다려 주세요.');
 
+// 두 지역 사이를 오늘 오갈 수 있나. 사러 가는 길과 사러 오는 길이 같아서 trade와 sell이 함께 쓴다.
+function needWay(s, island, to) {
+  needStep(s, 'turn');
+  const land = islandOf(s, island);
+  islandOf(s, to);
+  const way = island === to ? WAYS.sea : wayTo(island, to);
+  if (!s.trade) deny('no-boat', way.none);
+  if (island === to) deny('self', '이웃 지역으로 가 주세요.');
+  if (isBroken(s, island)) deny('broken-home', stuckAt(island));
+  if (isBroken(s, to)) deny('broken', way.broken);
+  land.served ??= { A: 0, B: 0, C: 0, D: 0 }; // 손님 규칙을 넣기 전에 저장한 판
+  return land;
+}
+
 const ACTIONS = {
   // 성질 정하기: { island, stars:{look,skill,cozy,fun} }. 바꿀 칸만 보내도 된다.
   // 같은 섬의 두 태블릿이 함께 눌러도 서로의 별을 지우지 않게 하려고 그렇게 했다.
@@ -377,7 +444,7 @@ const ACTIONS = {
     const land = islandOf(s, island);
     const r = land.residents.find((x) => x.id === resident) ?? deny('resident', '우리 지역 주민을 만나 주세요.');
     if (r.met) return;
-    if (guess && guess !== r.fav) {
+    if (guess && guess !== (s.plain ? wantOf(r, island) : r.fav)) {
       r.tries = (r.tries ?? 0) + 1;
       note(s, 'guess', { island, resident, right: false });
       return;
@@ -399,35 +466,43 @@ const ACTIONS = {
       land.stock = { A: 0, B: 0, C: 0, D: 0 };
       land.stock[id] = land.today;
       land.bought = { A: 0, B: 0, C: 0, D: 0 };
+      land.grade = {}; // 오늘 이웃마다 사 온 것의 종류(GRADES 번호). 상자는 날마다 비므로 하루치만 적는다
+      land.served = { A: 0, B: 0, C: 0, D: 0 }; // 이웃 손님마다 사 간 수
       land.sold = 0;
       land.earned = 0;
+      land.dawn = land.coins; // 아침에 있던 동전과 오늘 쓴 동전. 하루 결과 보고서가 읽는다
+      land.paid = 0;
     }
     note(s, 'turn', { trade, build });
   },
-  // 이웃에 들르기: 우리 것을 팔고(동전이 들어오고) 그 돈으로 이웃 것을 산다. { island, to, count }
+  // 이웃 지역에 사러 가기: 가진 동전으로 이웃 것을 산다. { island, to, count, grade }
   // 길 종류(wayOf)는 안 될 때 알려 주는 글만 가른다. 값을 셈하는 규칙은 어느 길이나 같다.
-  trade(s, { island, to, count = 1 }) {
-    needStep(s, 'turn');
-    const land = islandOf(s, island);
-    islandOf(s, to);
-    const way = WAYS[wayOf(island, to)];
-    if (!s.trade) deny('no-boat', way.none);
-    if (island === to) deny('self', '이웃 지역으로 가 주세요.');
-    if (isBroken(s, island)) deny('broken-home', stuckAt(island));
-    if (isBroken(s, to)) deny('broken', way.broken);
-    if (land.bought[to] > 0) deny('done', '오늘은 이미 다녀왔어요.');
-    const most = makes(s, to);
+  trade(s, { island, to, count = 1, grade = 1 }) {
+    const land = needWay(s, island, to);
+    const most = roomOf(s, island, to);
+    if (most < 1) deny('done', '오늘은 이미 다녀왔어요.');
     if (!Number.isInteger(count) || count < 1 || count > most) deny('count', `오늘은 ${most}개까지 살 수 있어요.`);
-    const sold = makes(s, island);
-    const cost = count * RULES.price;
-    const after = land.coins + sold * RULES.price - cost;
-    if (after < 0) deny('coins', '동전이 모자라요. 하나 적게 사 보세요.');
-    land.coins = after;
-    land.sold += sold;
-    land.earned += sold * RULES.price;
-    land.bought[to] = count;
+    const kind = GRADES[Number.isInteger(grade) ? grade : 0] ?? deny('grade', '가게에 있는 것 가운데 골라 주세요.');
+    const cost = count * kind.price;
+    if (land.coins < cost) deny('coins', guestsOf(s, island).length ? '동전이 모자라요. 찾아온 손님을 먼저 만나 보세요.' : '동전이 모자라요. 더 싼 것이나 하나 적게 골라 보세요.');
+    land.coins -= cost;
+    land.paid = (land.paid ?? 0) + cost;
+    land.bought[to] += count;
     land.stock[to] += count;
-    note(s, 'trade', { island, to, count, sold });
+    (land.grade ??= {})[to] = kind.id;
+    note(s, 'trade', { island, to, count, grade: kind.id });
+  },
+  // 찾아온 이웃 손님 맞이하기: 이웃 지역 사람이 우리 지역에 와서 우리 것을 사 간다(사람이면 모셔 가고 일한 값을 낸다). { island, guest }
+  // 사 가는 수는 그날 우리가 이웃 한 곳에 보내는 수(makes)다. 이웃 모둠이 바빠도 손님은 늘 온다.
+  sell(s, { island, guest }) {
+    const land = needWay(s, island, guest);
+    if (land.served[guest] > 0) deny('done', '오늘은 이미 다녀갔어요.');
+    const count = makes(s, island);
+    land.coins += count * sellPrice(s, island);
+    land.sold += count;
+    land.earned += count * sellPrice(s, island);
+    land.served[guest] = count;
+    note(s, 'sell', { island, guest, count });
   },
   // 한 주민에게 필요한 것을 모두 전하기: { island, resident }
   deliver(s, { island, resident }) {
@@ -446,13 +521,10 @@ const ACTIONS = {
     r.happy = s.turn;
     r.got = [...r.needs];
     land.happy += 1;
-    // 고마움 동전: 그 주민에게 필요한 것을 만든 지역마다, 그 주민이 좋아하는 성질의 별만큼 받는다.
-    const thanks = {};
-    for (const k of r.needs) {
-      thanks[k] = s.islands[k].stars[r.fav];
-      s.islands[k].coins += thanks[k];
-    }
-    note(s, 'happy', { island, resident, fav: r.fav, thanks });
+    // 도와준 우리 마을에 하트를 준다. 사 온 것이 좋을수록 많이(joy 1~3)
+    const kinds = r.needs.filter((k) => k !== island).map((k) => GRADES[land.grade?.[k] ?? 1]);
+    r.joy = Math.round(sum(kinds.map((g) => g.id)) / kinds.length);
+    note(s, 'happy', { island, resident, fav: r.fav, joy: r.joy });
   },
   // 짓기: { island, what:'factory' } 또는 { island, what:'lab', trait }
   build(s, { island, what, trait }) {
@@ -465,13 +537,16 @@ const ACTIONS = {
       if (land.factories >= RULES.factoryMax) deny('max', `${placeOf(land.product).name} 두 곳까지 지을 수 있어요.`);
       if (land.coins < RULES.factory) deny('coins', `${placeOf(land.product).name}에는 동전 ${RULES.factory}개가 필요해요.`);
       land.coins -= RULES.factory;
+      land.paid = (land.paid ?? 0) + RULES.factory;
       land.factories += 1;
     } else if (what === 'lab') {
-      if (!TRAIT_IDS.includes(trait)) deny('trait', '어떤 성질을 연구할지 골라 주세요.');
-      if (land.stars[trait] >= RULES.starMax) deny('max', '이 성질은 벌써 별이 셋이에요.');
-      if (land.coins < RULES.lab) deny('coins', `연구소는 동전 ${RULES.lab}개가 필요해요.`);
-      land.coins -= RULES.lab;
-      land.stars[trait] += 1;
+      if (!s.plain && !TRAIT_IDS.includes(trait)) deny('trait', '어떤 성질을 연구할지 골라 주세요.');
+      const up = s.plain ? TRAIT_IDS : [trait];
+      if (up.every((t) => land.stars[t] >= RULES.starMax)) deny('max', s.plain ? '연구소는 한 곳만 지을 수 있어요.' : '이 성질은 벌써 별이 셋이에요.');
+      if (land.coins < labPrice(s)) deny('coins', `연구소는 동전 ${labPrice(s)}개가 필요해요.`);
+      land.coins -= labPrice(s);
+      land.paid = (land.paid ?? 0) + labPrice(s);
+      for (const t of up) land.stars[t] += 1;
       land.labs += 1;
     } else deny('what', '공장과 연구소 가운데 골라 주세요.');
     land.builtTurn = s.turn;
@@ -486,6 +561,7 @@ const ACTIONS = {
       row.islands[id] = {
         made: makes(s, id) * 4,
         bought: { ...land.bought },
+        served: { ...land.served }, // 이웃 손님이 사 간 수. 저녁 지도가 읽는다
         happy: land.residents.filter((r) => r.happy === s.turn).length,
         total: land.happy,
         coins: land.coins,
@@ -600,13 +676,17 @@ export function botAction(s, id, style = 'steady') {
   const { group, fetch } = planServe(s, id);
   const stranger = group.find((r) => !r.met);
   if (stranger) return { type: 'meet', island: id, resident: stranger.id };
+  const guest = guestsOf(s, id)[0];
+  if (guest) return { type: 'sell', island: id, guest };
   const to = others(id).find((k) => fetch[k]);
-  if (to) return { type: 'trade', island: id, to, count: Math.max(1, Math.min(fetch[to], land.coins + makes(s, id))) };
-  if (group.length) return { type: 'deliver', island: id, resident: group[0].id };
-  if (s.build && !land.noBuild && land.builtTurn !== s.turn) {
+  if (to && land.coins >= RULES.price) return { type: 'trade', island: id, to, count: Math.min(fetch[to], Math.floor(land.coins / RULES.price)) };
+  // 동전이 떨어져 더 못 사면 상자에 있는 것만으로 전할 수 있는 주민에게 전한다
+  const ready = to ? group.find((r) => r.needs.every((k) => land.stock[k] > 0)) : group[0];
+  if (ready) return { type: 'deliver', island: id, resident: ready.id };
+  if (s.build && !land.noBuild && land.builtTurn !== s.turn && (!s.quake || s.quake.fixed)) { // 이웃이 멈춘 동안에는 짓지 않고 도울 동전을 남긴다
     const lab = () => {
       const t = TRAIT_IDS.filter((x) => land.stars[x] < RULES.starMax).sort((a, b) => land.stars[b] - land.stars[a])[0];
-      return t && land.coins >= RULES.lab ? { type: 'build', island: id, what: 'lab', trait: t } : null;
+      return t && land.coins >= labPrice(s) ? { type: 'build', island: id, what: 'lab', trait: t } : null;
     };
     const factory = () => (land.factories < RULES.factoryMax && land.coins >= RULES.factory ? { type: 'build', island: id, what: 'factory' } : null);
     if (style === 'lab') return lab() ?? null;

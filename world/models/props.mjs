@@ -986,6 +986,68 @@ const EFFECTS = {
     return { bag, data: { billboard: true, anchor: 1.3, slot: V3(cx, cy - 0.18, 0.18) } };
   },
 };
+// 마을 만들기에서 주민이 바라는 것 다섯. 가운데가 원점, 너비 0.6쯤, 앞이 +z(말풍선 속과 아쉬운 것 팻말이 함께 쓴다)
+const WISH = {
+  // 배움: 펼친 책
+  learn: () => [1, -1].flatMap((s) => [
+    p(at(cbox(0.33, 0.44, 0.05, 0.02), s * 0.16, -0.02, 0, { ry: -s * 0.35 }), '#3F78BC', 0.06),
+    p(at(cbox(0.3, 0.39, 0.05, 0.02), s * 0.155, 0, 0.035, { ry: -s * 0.35 }), '#FFFDF6', 0.04),
+    ...[0.1, 0.02, -0.06].map((y, i) => flat(at(new THREE.PlaneGeometry(i === 2 ? 0.12 : 0.19, 0.03), s * 0.165, y, 0.066, { ry: -s * 0.35 }), '#8FA3AD')),
+  ]),
+  // 건강: 초록 십자
+  health: () => [p(cbox(0.54, 0.19, 0.12, 0.04), '#3C9160', 0.08), p(cbox(0.19, 0.54, 0.12, 0.04), '#3C9160', 0.08)],
+  // 즐거움: 빨간 풍선
+  joy: () => [
+    p(at(orb(0.23, 14, 10), 0, 0.1, 0, { s: [0.95, 1.12, 0.6] }), PAL.cloth.red, 0.22),
+    flat(at(orb(0.05, 7, 5), -0.09, 0.2, 0.13, { s: [0.8, 1.2, 0.3], rz: -0.4 }), '#FFE1E6'),
+    p(at(new THREE.ConeGeometry(0.05, 0.07, 6), 0, -0.18, 0), darker(PAL.cloth.red, 0.8), 0.06),
+    flat(at(new THREE.BoxGeometry(0.018, 0.16, 0.018), 0.015, -0.28, 0, { rz: 0.18 }), PAL.ink),
+  ],
+  // 일자리: 망치
+  work: () => [
+    p(at(cbox(0.085, 0.52, 0.08, 0.025), 0, -0.05, 0), W[0], 0.1),
+    p(at(cbox(0.34, 0.16, 0.14, 0.035), -0.02, 0.2, 0), '#6B7A86', 0.16),
+    p(at(cbox(0.06, 0.2, 0.17, 0.02), -0.2, 0.2, 0), '#4A5661', 0.1),
+  ].map((g) => at(g, 0, 0, 0, { rz: -0.6 })),
+  // 편리함: 장바구니
+  ease: () => [
+    p(at(cbox(0.13, 0.3, 0.09, 0.04), -0.09, 0.08, -0.02, { rz: 0.25 }), '#E3AE6A', 0.12),
+    p(at(orb(0.1, 9, 6), 0.09, 0.05, 0), PAL.cloth.red, 0.16),
+    p(at(lathe([[0.001, 0], [0.19, 0], [0.26, 0.26], [0.23, 0.26], [0.001, 0.2]], 14), 0, -0.27, 0, { s: [1, 1, 0.5] }), '#C98F3B', 0.16),
+    flat(at(torus(0.255, 0.026, 16, 5), 0, -0.01, 0, { rx: Math.PI / 2, s: [1, 0.5, 1] }), '#9C6A24'),
+    flat(at(torus(0.22, 0.026, 14, 5, Math.PI), 0, 0, 0, { s: [1, 1.15, 1] }), '#9C6A24'),
+  ],
+};
+// 1차시의 건물 열여섯이 주는 것: 특산물 모형을 앞에서 잘 보이게 돌려 말풍선 크기로 줄인다. 두께는 납작하게 눌러 풍선에 파묻히지 않게 한다
+const fit = (parts, turn = {}, size = 0.6) => {
+  const list = parts.map((g) => at(g, 0, 0, 0, turn));
+  const box = new THREE.Box3();
+  for (const g of list) box.union(new THREE.Box3().setFromBufferAttribute(g.attributes.position));
+  const [c, d] = [box.getCenter(V3()), box.getSize(V3())];
+  const k = size / Math.max(d.x, d.y);
+  return list.map((g) => at(g.translate(-c.x, -c.y, -box.min.z), 0, 0, -0.05, { s: [k, k, Math.min(k, 0.2 / d.z)] }));
+};
+const star = (r, x, y, z, color = PAL.cloth.yellow) => poly([[x, y, z + r * 0.3], ...Array.from({ length: 11 }, (_, i) => [x + Math.sin((i * Math.PI) / 5) * r * (i % 2 ? 0.46 : 1), y + Math.cos((i * Math.PI) / 5) * r * (i % 2 ? 0.46 : 1), z])], color);
+const thing = (icon, turn, size) => () => fit(itemBag(icon).solid, turn, size);
+Object.assign(WISH, {
+  lunch: thing('lunchbox', { rx: 0.95 }, 0.66), ranch: thing('blanket', { rx: 0.35, ry: -0.3 }), clinic: WISH.health, orchard: thing('farmer', { rx: 0.45 }),
+  garden: thing('flowerpot', { rx: 0.1 }, 0.66), weave: thing('tshirt', { rx: Math.PI / 2 }), pool: thing('lifeguard', { rx: Math.PI / 2 }, 0.62),
+  starlab: () => [...thing('scientist', {}, 0.6)(), star(0.17, -0.19, 0.18, 0.08), star(0.1, 0.24, -0.16, 0.08)],
+  bike: thing('bicycle', { ry: 0 }, 0.7), camp: thing('campchair', { rx: 0.2, ry: 0.5 }, 0.62), hall: thing('musician', {}, 0.68), plaza: thing('festival', {}, 0.6),
+  library: thing('picturebook', { rx: 1.35 }, 0.6), dogpark: thing('dogtoy', { rx: 0.8 }, 0.66), wood: WISH.work, bus: thing('busdriver', { rx: 0.15 }, 0.7),
+});
+export const wishIcon = (name, s = 1) => (WISH[name] ?? WISH.learn)().map((g) => at(g, 0, 0, 0, { s }));
+for (const name of Object.keys(WISH)) {
+  EFFECTS[`wish-${name}`] = () => {
+    const bag = new Bag();
+    for (const [grow, z, color] of [[0.05, -0.05, BUBBLE_RIM], [0, 0, '#FFFFFF']]) {
+      bag.add('solid', flat(at(orb(1, 18, 10), 0, 0.66, z, { s: [0.5 + grow, 0.47 + grow, 0.12] }), color));
+      bag.add('solid', flat(at(new THREE.ConeGeometry(0.13 + grow, 0.32 + grow, 8), 0, 0.17 - grow * 0.4, z, { rz: Math.PI, s: [1, 1, 0.4] }), color));
+    }
+    bag.add('solid', wishIcon(name, 1.12).map((g) => at(g, 0, 0.67, 0.16)));
+    return { bag, data: { billboard: true, anchor: 1.2 } };
+  };
+}
 export const EFFECT_NAMES = Object.keys(EFFECTS);
 export function buildEffect(name) {
   const key = EFFECTS[name] ? name : 'star';

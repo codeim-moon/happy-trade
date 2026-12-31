@@ -38,6 +38,11 @@ function showFull() {
   }
 }
 export function setupFull() {
+  // 폰에서는 나가기 · 전체 화면 · 조이스틱 · 소리를 단추 하나에 접어 둔다(style.css의 #more)
+  const more = document.getElementById('more');
+  const open = (on) => { document.body.classList.toggle('tools', on); more.setAttribute('aria-expanded', on); };
+  more.onclick = () => open(!document.body.classList.contains('tools'));
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#more, #leave, #full, #stick, #sound')) open(false); });
   for (const b of document.querySelectorAll('[data-full]')) b.addEventListener('click', toggleFull);
   for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, () => {
     if (!isFull()) root.classList.remove('turned'); // 뒤로 밀기나 Esc로 나온 때
@@ -48,8 +53,8 @@ export function setupFull() {
 
 // ── 조이스틱 ──
 // 손가락으로 쓰는 기기에서는 처음부터 켜져 있다. 켜져 있어도 땅을 눌러 걷기는 그대로 된다.
-const WORD = { resident: '말 걸기', workshop: '들어가기', board: '읽기', truck: '타기', station: '타기', dock: '타기' };
-export function createPad({ world }) {
+const WORD = { resident: '말 걸기', workshop: '들어가기', board: '읽기', truck: '타기', station: '타기', dock: '타기', lot: '살펴보기' };
+export function createPad({ world, boats = () => true }) {
   const button = document.getElementById('stick');
   button.hidden = !world.steer; // 그림 화면(3D를 못 그리는 기기)에서는 이름표를 눌러 다닌다
   if (!world.steer) return;
@@ -101,11 +106,14 @@ export function createPad({ world }) {
     toast(on ? '동그라미를 밀면 걸어가요.' : '조이스틱을 껐어요. 땅을 누르면 걸어가요.');
   };
   show();
-  setInterval(() => {
+  const watch = setInterval(() => {
+    if (!act.isConnected) return clearInterval(watch); // 마을 만들기가 끝나 화면이 바뀌었다
     const id = on && !isOpen() ? world.nearby() : null;
+    const go = document.getElementById('go');
+    go?.classList.toggle('dup', !!id && go.dataset.to === id);
     if (id === near) return;
     near = id;
     act.hidden = !id;
-    if (id) act.textContent = WORD[id.split(':')[0]] ?? '살펴보기';
+    if (id) act.textContent = [WORD[id.split(':')[0]]].filter((x) => x !== '타기' || boats())[0] ?? '살펴보기'; // 첫날 둘러볼 때는 아직 탈 것이 없다
   }, 160);
 }

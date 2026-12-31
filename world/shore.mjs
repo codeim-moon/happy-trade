@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { rngOf, pick } from './kit.mjs';
 import { LOOK } from './look.mjs';
-import { CENTER, COASTS, SEAM, LAND_LINK, CLIFF_LIP, landOf, heightAt, shoreReach, clamp, lerp, sstep } from './geo.mjs';
+import { CENTER, COASTS, SEAM, LAND_LINK, CLIFF_LIP, landOf, heightAt, keepClear, shoreReach, clamp, lerp, sstep } from './geo.mjs';
 
 const SUN = new THREE.Vector3(...LOOK.sun.dir).normalize();
 const SOIL = '#8C6B49';
@@ -22,6 +22,9 @@ const CLIFF = {
   // 목솜섬: 비바람에 깎인 켜
   B: { spur: [8, 0.5], beds: [0.28, 1.05], soft: 0.15, long: [1.3, 4.6], shift: 0.13, tilt: 0.03, wob: 0.16, jut: [-0.22, 0.4], rough: 0.045, edge: 0.1, cell: 1.05, cool: [0.2, 0.27, 0.42], cover: 0.4, flat: 0.5,
     tones: ['#C2AF92', '#AE9A7E', '#D0C0A4', '#A08C72', '#B9A283', '#C9B391'], clay: '#8E765A', moss: '#7F9450', green: '#6F8C3F', grass: ['#5F7F38', '#8FAA50'] },
+  // 새 땅: 볕에 바랜 누런 바위벽
+  N: { spur: [4.6, 1.1], plate: [[0.9, 2.1], [1, 2.2]], apart: [0.55, 1.15], jut: [0.01, 0.42], yaw: [0.09, 0.42], lean: 0.23, earth: 0.5, cool: [0.22, 0.28, 0.4], cover: 0.6, flat: 0.68,
+    tones: ['#B9AA8E', '#A7977C', '#C8BA9E', '#998A71', '#B2A286'], clay: '#97764F', moss: '#7F9450', green: '#648A3E', grass: ['#5F7F38', '#8FAA50'] },
   // 대관골: 회색 산 바위
   C: { spur: [4.4, 1.3], plate: [[0.9, 2], [1.2, 2.8]], apart: [0.55, 1.15], jut: [0.02, 0.45], yaw: [0.1, 0.46], lean: 0.26, earth: 0.25, cool: [0.24, 0.3, 0.42], cover: 0.6, flat: 0.74,
     tones: ['#9A948C', '#8E8880', '#A8A29A', '#837D76', '#959089'], clay: '#6E655C', moss: '#6F8E4B', green: '#4F7C39', grass: ['#4F7A3A', '#7C9F4C'] },
@@ -925,7 +928,9 @@ export function beachParts(id, climate) {
   }
   // 모래 언덕 풀: 바람에 쓸린 모래밭 가운데에 낮게 몇 포기, 풀밭과 만나는 줄에는 해당화와 함께 무리 지어
   const dune = colors(DUNE[climate] ?? DUNE.mild);
-  const clump = (s, u, big) => blades(soup, spot(s, u, -0.02), Math.floor(some(7, 11)), { len: some(0.4, 0.62) * big, wide: 0.026, rise: 1.5, drop: 0.62, reach: 0.62, room: 0.1, both: true, tones: dune }, rand);
+  const sink = newSoup(); // 트럭 길과 역에 걸린 풀과 덤불은 버린다(주사위는 그대로 굴린다)
+  const off = (s, u, pad) => (keepClear(id, ...at(s, -u), pad) ? sink : soup);
+  const clump = (s, u, big) => blades(off(s, u, 0), spot(s, u, -0.02), Math.floor(some(7, 11)), { len: some(0.4, 0.62) * big, wide: 0.026, rise: 1.5, drop: 0.62, reach: 0.62, room: 0.1, both: true, tones: dune }, rand);
   for (let s = s0 + some(2, 4); s < s1 - 1; s += some(6, 11)) for (let i = Math.floor(some(1, 3.7)); i > 0; i--) clump(s + loose() * 0.8, lawn(s) * 0.56 + loose() * 0.6, 0.72);
   for (let s = s0 + 0.5; s < s1; s += some(3.4, 7)) {
     for (let i = Math.floor(some(2, 5)); i > 0; i--) {
@@ -934,8 +939,11 @@ export function beachParts(id, climate) {
     }
     if (climate === 'cold' || climate === 'dry' || rand() < 0.3) continue;
     const u = lawn(s) * some(0.8, 0.96);
-    rose(soup, spot(s, u, -0.03), some(0.48, 0.62), 5 + Math.floor(rand() * 2), rand);
-    if (rand() < 0.6) rose(soup, spot(s + some(0.8, 1), u - some(0, 0.4), -0.03), some(0.28, 0.38), 3, rand);
+    rose(off(s, u, 0.6), spot(s, u, -0.03), some(0.48, 0.62), 5 + Math.floor(rand() * 2), rand);
+    if (rand() < 0.6) {
+      const [q, v] = [s + some(0.8, 1), u - some(0, 0.4)];
+      rose(off(q, v, 0.4), spot(q, v, -0.03), some(0.28, 0.38), 3, rand);
+    }
   }
   return [soupGeo(soup)];
 }

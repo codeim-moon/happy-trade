@@ -1,6 +1,6 @@
 // 모델 공방(models/index.mjs)을 불러온다. 못 불러오거나 함수가 고장 나 있으면 간단한 자리 표시로 대신한다(게임이 멈추지 않게).
 import { THREE, PAL, rbox, ball, drum, capsule, cone, at, paint, build } from './kit.mjs';
-import { RAIL, RAIL_ENDS, ROCKS, railZ, railY } from './geo.mjs';
+import { RAIL, RAIL_ENDS, ROCKS, BRIDGE, bridgeX, bridgeY, railZ as zOf, railY as yOf } from './geo.mjs';
 
 const hut = (w, h, d, wall, roof) => {
   const g = build({
@@ -76,6 +76,21 @@ const STAND = {
     g.userData = { anchor: 2.5, size: [1.7, 3.4], name: 'truck', wheels, wheelRadius: 0.36, seats: [new THREE.Vector3(0, 0.68, -1.12)], seat: new THREE.Vector3(0, 0.68, -1.12), bed: new THREE.Vector3(0, 0.68, -0.2), lights: [] };
     return g;
   },
+  // 초대받아 갈 때 타는 물 위 비행기(자리 표시): 몸통, 날개, 물에 닿는 발 둘
+  buildPlane() {
+    const g = build({ solid: [paint(at(rbox(1.4, 1.0, 4.4, 0.4), 0, 1.25, 0), PAL.plaster[0]), paint(at(rbox(6.2, 0.16, 1.2, 0.06), 0, 1.1, 0.45), PAL.plaster[0]), ...[1.18, -1.18].map((x) => paint(at(rbox(0.5, 0.4, 3.6, 0.18), x, 0.08, 0), PAL.wood[0]))] });
+    const prop = build({ solid: [paint(at(rbox(0.2, 1.7, 0.04, 0.01), 0, 0, 0), PAL.wood[3])] });
+    prop.position.set(0, 1.25, 2.25);
+    g.add(prop);
+    g.userData = { anchor: 3.1, size: [6.4, 4.7], name: 'plane', prop, seats: [new THREE.Vector3(-0.42, 1.75, 0.1), new THREE.Vector3(0.42, 1.75, 0.1)] };
+    return g;
+  },
+  buildWishSign: () => STAND.buildTruckSign(),
+  buildTown(kind) {
+    const g = hut(4.6, 2.6, 3.4, PAL.plaster[0], PAL.roof.A[0]);
+    g.userData = { anchor: 5, size: [5.6, 5], name: kind, town: kind };
+    return g;
+  },
   buildTruckSign() {
     const g = build({ solid: [paint(at(drum(0.08, 0.1, 2.7, { seg: 8 }), 0, 1.35, 0), PAL.wood[1]), paint(at(rbox(1.4, 1.0, 0.12, 0.05), 0, 3.05, 0), PAL.plaster[2])] });
     g.userData = { anchor: 3.75, size: [1.4, 0.4], name: 'truck-sign' };
@@ -101,7 +116,8 @@ const STAND = {
     return g;
   },
   // 바다 위 철길(세계 좌표): 널 바닥과 레일 두 줄
-  buildTrack() {
+  buildTrack({ line = 0 } = {}) {
+    const [railZ, railY] = [(x) => zOf(x, line), (x) => yOf(x, line)];
     const solid = [];
     const n = 32, step = (RAIL_ENDS[1] - RAIL_ENDS[0]) / n;
     for (let i = 0; i < n; i++) {
@@ -124,11 +140,19 @@ const STAND = {
       dispose: () => group.removeFromParent(),
     };
   },
+  // 바다 위 다리(세계 좌표): 널 바닥만
+  buildBridge() {
+    const solid = [];
+    for (let z = BRIDGE.from; z > BRIDGE.to; z -= 1) solid.push(block(3.4, 0.3, 1.02, bridgeX(z - 0.5), bridgeY(z - 0.5) - 0.15, z - 0.5, PAL.wood[2]));
+    const group = build({ solid });
+    group.userData = { name: 'sea-bridge', anchor: 4, broken: null };
+    return { group, setBroken: () => false, dispose: () => group.removeFromParent() };
+  },
   // 바다 볼거리(자리 표시). 바위굴은 철길 양옆에 바위만 세워 기차가 막히지 않게 한다
-  buildTunnelRock() {
-    const o = rockAt('tunnel');
-    const mid = railZ(o.x) - o.z;
-    return isletOf('tunnel', [paint(at(ball(2.2, 1), 0, 1.2, mid - 5, { s: [2.2, 1.6, 1] }), PAL.stone[1]), paint(at(ball(2.6, 1), 0, 1.2, mid + 5, { s: [2.1, 1.7, 1] }), PAL.stone[0])], [], { name: 'tunnel-rock', anchor: 6 });
+  buildTunnelRock({ id = 'tunnel' } = {}) {
+    const o = rockAt(id);
+    const mid = zOf(o.x, o.line) - o.z;
+    return isletOf(id, [paint(at(ball(2.2, 1), 0, 1.2, mid - 5, { s: [2.2, 1.6, 1] }), PAL.stone[1]), paint(at(ball(2.6, 1), 0, 1.2, mid + 5, { s: [2.1, 1.7, 1] }), PAL.stone[0])], [], { name: 'tunnel-rock', anchor: 6 });
   },
   buildLighthouse: () => isletOf('light', [paint(at(ball(4.4, 2), 0, 0, 0, { s: [1, 0.36, 1] }), PAL.stone[0]), paint(at(drum(0.9, 1.3, 5.6), 0, 4.2, 0), PAL.cloth.white), paint(at(cone(0.95, 0.9), 0, 8.9, 0), PAL.cloth.red)], [paint(at(drum(0.6, 0.6, 1.2), 0, 7.7, 0), PAL.glow, { shade: 0 })], { name: 'lighthouse', anchor: 9.9, lamp: V(0, 8.05, 0) }),
   buildGullRock: () => isletOf('gull', [paint(at(ball(2.6, 1), 0, 0, 0, { s: [1, 0.36, 1] }), PAL.stone[2])], [], { name: 'gull-rock', anchor: 2.2 }),

@@ -6,7 +6,7 @@ import { THREE, PAL, MAT, rbox, lathe, torus, drum, orb, at, paint, merge, rngOf
 import { TAU, cbox, Bag, finish, wallBox, poly, rope, rod, tiledRoof, litWindow, lantern, stoneRing, curtains, shadeBand, mossTuft, grassClump, pottedPlant } from './parts.mjs';
 import { bar } from './buildings.mjs';
 import { itemBag } from './items.mjs';
-import { CENTER, SIDE, RAIL, RAIL_ENDS, railZ, railY, heightAt, ROCKS } from '../geo.mjs';
+import { CENTER, SIDE, RAIL, RAIL_LINKS, RAIL_ENDS, railZ, railY, heightAt, ROCKS } from '../geo.mjs';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
@@ -618,9 +618,20 @@ const SHORE = CENTER.B[0] - RAIL.shore; // 다리가 시작하는 |x|
 const SPANS = 29;
 const SPAN = (SHORE * 2) / SPANS; // 기둥 사이(3.07m)
 const joint = (j) => -SHORE + SPAN * j;
-const LAMPS = [0, 4, 8, 12, 21, 25, 29]; // 등 달린 기둥(12.3m마다, 굴 안은 굴 바위의 등이 맡는다)
-const HOLE = ROCKS.find((o) => o.id === 'tunnel') ?? { x: 4, z: 77.4, r: 6.6 };
-const inRock = (wx, pad = 0) => Math.abs(wx - HOLE.x) < HOLE.r - 0.3 + pad;
+// 지금 짓고 있는 줄(geo.mjs의 RAIL_LINKS). 철길에 놓는 도구(railFrame, lay)가 모두 이 줄을 따른다
+let LINE = 0;
+export function onLine(line, make) {
+  LINE = line;
+  try {
+    return make();
+  } finally {
+    LINE = 0;
+  }
+}
+const LAMPS = [[0, 4, 8, 12, 21, 25, 29], [0, 5, 8, 21, 25, 29]]; // 줄마다 등 달린 기둥(12.3m마다, 굴 안은 굴 바위의 등이 맡는다. 굴 앞에서는 둘이 이야기하므로 얼굴을 가리지 않게 세우지 않는다)
+// 배가 지나가는 칸 [어느 기둥에서, 어느 기둥까지]: 사이에는 기둥을 세우지 않고 활처럼 휜 옆 들보로 든다
+const GATES = [[], [[5, 7], [8, 11], [17, 21]]];
+const inRock = (wx, pad = 0) => ROCKS.some((o) => o.line === LINE && Math.abs(wx - o.x) < o.r - 0.3 + pad);
 const TIE = ['#94704E', '#84623F', '#A37F5B', '#775839']; // 침목(볕에 바랜 나무)
 const GRAVEL = ['#BBAE9C', '#AA9C8A', '#CBBFAD', '#998B7A'];
 const PIER = ['#A8A095', '#978F84', '#B9B1A5', '#878076'];
@@ -628,10 +639,10 @@ const PIER = ['#A8A095', '#978F84', '#B9B1A5', '#878076'];
 // 철길 위 한 점: 자리, 바다 쪽 가로 방향, 도는 각과 오르막
 function railFrame(wx) {
   const e = 0.05;
-  const dz = (railZ(wx + e) - railZ(wx - e)) / (2 * e);
-  const dy = (railY(wx + e) - railY(wx - e)) / (2 * e);
+  const dz = (railZ(wx + e, LINE) - railZ(wx - e, LINE)) / (2 * e);
+  const dy = (railY(wx + e, LINE) - railY(wx - e, LINE)) / (2 * e);
   const n = Math.hypot(1, dz);
-  return { x: wx, y: railY(wx), z: railZ(wx), nx: -dz / n, nz: 1 / n, ry: -Math.atan(dz), rz: Math.atan(dy / n) };
+  return { x: wx, y: railY(wx, LINE), z: railZ(wx, LINE), nx: -dz / n, nz: 1 / n, ry: -Math.atan(dz), rz: Math.atan(dy / n) };
 }
 // 철길 좌표(x 앞뒤, y 레일 윗면에서, z 가로)로 만든 조각을 세계로 옮긴다. turn: PI면 반대쪽을 앞으로 본다
 const lay = (geo, wx, turn = 0) => {
@@ -748,34 +759,39 @@ function barrier(light, w = 2.1) {
   return out;
 }
 
+// 돌기둥 하나: 갓돌 밑에 돌을 둘로 나눠 이음매를 어긋나게 쌓고, 물속은 한 덩이로 둔다. x가 길을 따라가는 쪽, z가 가로.
+// top: 갓돌 윗면, down: 바닥까지의 깊이, shown: 물 위로 보이는 높이, most: 많아야 몇 켜, wide: 맨 위 켜의 가로 너비
+function stonePier(put, j, { top, down, shown, most, wide = 1.62 }, light, rand) {
+  put(at(light ? slab(0.66, 0.2, wide + 0.38, 0.03) : cbox(0.7, 0.2, wide + 0.42, 0.05), 0, top - 0.1, 0), PIER[2], { shade: 0.14 });
+  const h = down + top - 0.2; // 갓돌 밑에서 물속까지
+  if (light) return void put(at(slab(0.72, h, wide + 0.08, 0.1), 0, top - 0.2 - h / 2, 0), PIER[j % 4], { shade: 0.3 });
+  const rows = Math.max(1, Math.min(most, Math.ceil((shown + top - 0.2 + 0.25) / 0.46)));
+  for (let r = 0; r < rows; r++) {
+    const w = wide + r * 0.1, cut = w * (r % 2 ? 0.4 : 0.58), y = top - 0.2 - 0.46 * (r + 0.5);
+    for (const [z, len] of [[-w / 2 + cut / 2, cut], [cut / 2, w - cut]]) put(at(cbox(0.54 + r * 0.06, 0.45, len - 0.02, 0.06), (rand() - 0.5) * 0.04, y, z), pick(PIER, rand), { shade: 0.18, seed: j * 9 + r * 3 + (z > 0 ? 1 : 2) });
+  }
+  const y = top - 0.2 - rows * 0.46, rest = h - rows * 0.46;
+  if (rest > 0.05) put(at(slab(0.74, rest, wide + 0.24, 0.02), 0, y - rest / 2, 0), PIER[3], { shade: 0.3 });
+}
 // 다리 기둥 하나: 돌기둥(굵은 돌 두 켜와 갓돌) 또는 나무 기둥 두 개와 가새. lamp면 뒤쪽(-z)에 등 달린 기둥을 세운다
 function pier(j, light, rand, solid, glow) {
   const wx = joint(j), f = railFrame(wx);
   const top = -0.54; // 들보 밑(레일 윗면에서)
   const down = f.y + 1.5; // 물속 -1.5까지
-  const lamp = LAMPS.includes(j);
+  const lamp = LAMPS[LINE].includes(j);
   const put = (geo, color, opts) => solid.push(lay(paint(geo, color, { jitter: 0.03, seed: j * 7 + 1, ...opts }), wx));
-  if (lamp || j % 2 === 0) {
-    put(at(light ? slab(0.66, 0.2, 2.0, 0.03) : cbox(0.7, 0.2, 2.04, 0.05), 0, top - 0.1, 0), PIER[2], { shade: 0.14 });
-    const h = down + top - 0.2; // 갓돌 밑에서 물속까지
-    if (light) put(at(slab(0.72, h, 1.7, 0.1), 0, top - 0.2 - h / 2, 0), PIER[j % 4], { shade: 0.3 });
-    else {
-      // 보이는 두 켜는 돌을 둘로 나눠 이음매를 어긋나게, 물속은 한 덩이
-      const rows = Math.max(1, Math.min(3, Math.ceil((f.y + top - 0.2 + 0.25) / 0.46)));
-      for (let r = 0; r < rows; r++) {
-        const wide = 1.62 + r * 0.1, cut = wide * (r % 2 ? 0.4 : 0.58), y = top - 0.2 - 0.46 * (r + 0.5);
-        for (const [z, len] of [[-wide / 2 + cut / 2, cut], [cut / 2, wide - cut]]) put(at(cbox(0.54 + r * 0.06, 0.45, len - 0.02, 0.06), (rand() - 0.5) * 0.04, y, z), pick(PIER, rand), { shade: 0.18, seed: j * 9 + r * 3 + (z > 0 ? 1 : 2) });
-      }
-      const y = top - 0.2 - rows * 0.46, rest = down + top - 0.2 - rows * 0.46;
-      if (rest > 0.05) put(at(slab(0.74, rest, 1.86, 0.02), 0, y - rest / 2, 0), PIER[3], { shade: 0.3 });
-    }
-  } else {
+  if (lamp || j % 2 === 0) stonePier(put, j, { top, down, shown: f.y, most: LINE ? 10 : 3 }, light, rand);
+  else {
     put(at(light ? box(0.22, 0.2, 1.9) : cbox(0.24, 0.2, 1.96, 0.04), 0, top - 0.1, 0), PAL.wood[1], { shade: 0.12 });
     const h = down + top - 0.2;
     for (const s of [1, -1]) put(at(new THREE.CylinderGeometry(0.095, 0.12, h, light ? 5 : 7, 1, true), 0, top - 0.2 - h / 2, s * 0.7, { rx: -s * 0.05 }), PAL.wood[(j + (s > 0 ? 1 : 3)) % 4], { shade: 0.34 });
     if (!light) {
-      const reach = Math.max(0.5, f.y + top - 0.1); // 물 위로 보이는 높이
-      for (const s of [1, -1]) put(at(box(0.07, Math.hypot(1.36, reach), 0.09), s * 0.09, top - 0.2 - reach / 2, 0, { rx: s * Math.atan2(1.36, reach) }), PAL.wood[2], { shade: 0.14 });
+      const reach = Math.max(0.5, f.y + top - 0.1), n = Math.max(1, Math.round(reach / 1.9)), tall = reach / n; // 물 위로 보이는 높이. 높은 다리는 가새를 여러 층으로 엮는다
+      for (let k = 0; k < n; k++) {
+        const y = top - 0.2 - tall * (k + 0.5), wide = 1.36 + k * tall * 0.1;
+        for (const s of [1, -1]) put(at(box(0.07, Math.hypot(wide, tall), 0.09), s * 0.09, y, 0, { rx: s * Math.atan2(wide, tall) }), PAL.wood[2], { shade: 0.14 });
+        if (k) put(at(box(0.14, 0.13, wide + 0.3), 0, y + tall / 2, 0), PAL.wood[1], { shade: 0.12 });
+      }
     }
   }
   if (!lamp) return;
@@ -809,6 +825,21 @@ function span(j, light, rand, out) {
     const wx = joint(j) + (SPAN * (i + 0.5)) / n;
     const len = rock ? 1.7 : 1.94 + (rand() - 0.5) * 0.2;
     out.push(lay(paint(at(slab(0.25 + rand() * 0.05, 0.14, len, 0.022), 0, -0.175, rock ? 0 : (rand() - 0.5) * 0.05, { ry: (rand() - 0.5) * 0.04 }), pick(TIE, rand), { shade: 0.1, jitter: 0.03, seed: j * 11 + i }), wx));
+  }
+}
+
+// 배가 지나가는 칸의 옆 들보: 활처럼 휜 나무를 세우고 바닥 들보와 살로 잇는다. 기차가 지나는 폭 밖에 선다
+function gate([a, b], light, out) {
+  const [x0, x1] = [joint(a), joint(b)], len = x1 - x0, high = 0.5 + len * 0.13, n = Math.round(len / (light ? 2.05 : 1.54));
+  for (const s of [1, -1]) {
+    const on = (t, y) => { const f = railFrame(lerp(x0, x1, t)); return V3(f.x + f.nx * s * 1.2, f.y + y, f.z + f.nz * s * 1.2); };
+    const bow = (t) => -0.2 + high * 4 * t * (1 - t);
+    for (let i = 0; i < n; i++) {
+      const [t0, t1] = [i / n, (i + 1) / n];
+      out.push(bar(on(t0, bow(t0)), on(t1, bow(t1)), 0.24, PAL.wood[1], 0.18), bar(on(t0, -0.4), on(t1, -0.4), 0.32, PAL.wood[3], 0.16));
+      if (i) out.push(bar(on(t0, -0.4), on(t0, bow(t0)), 0.13, PAL.wood[2], 0.12));
+      if (!light && i && i < n - 1) out.push(i < n / 2 ? bar(on(t0, -0.3), on(t1, bow(t1)), 0.08, PAL.wood[0], 0.08) : bar(on(t1, -0.3), on(t0, bow(t0)), 0.08, PAL.wood[0], 0.08));
+    }
   }
 }
 
@@ -903,21 +934,24 @@ function brokenParts(id, light) {
   return out;
 }
 
-// 철길 조각 한 벌. main: 레일·다리·섬 안의 자갈과 침목, glow: 등불, A·B: 지진 때 부러지는 섬 쪽 두 칸(6.1m)의 성한 모양, badA·badB: 부러진 모양
+// 지금 줄의 철길 조각 한 벌. main: 레일·다리·섬 안의 자갈과 침목, glow: 등불, 두 끝 지역의 이름: 지진 때 부러지는 섬 쪽 두 칸(6.1m)의 성한 모양, bad+이름: 부러진 모양
 function trackParts(light) {
-  const rand = rngOf(97);
-  const out = { main: [], glow: [], A: [], B: [], badA: brokenParts('A', light), badB: brokenParts('B', light) };
+  const rand = rngOf(97 + LINE);
+  const [W, E] = RAIL_LINKS[LINE]; // 왼쪽 끝, 오른쪽 끝
+  const out = { main: [], glow: [], [W]: [], [E]: [], [`bad${W}`]: brokenParts(W, light), [`bad${E}`]: brokenParts(E, light) };
   const gap = SHORE - SPAN * 2;
   // 레일
   const step = light ? 2.2 : 1.05;
   out.main.push(railsAlong(RAIL_ENDS[0], -SHORE, 6.4), railsAlong(-gap, gap, step), railsAlong(SHORE, RAIL_ENDS[1], 6.4));
-  out.A.push(railsAlong(-SHORE, -gap, step * 1.5));
-  out.B.push(railsAlong(gap, SHORE, step * 1.5));
+  out[W].push(railsAlong(-SHORE, -gap, step * 1.5));
+  out[E].push(railsAlong(gap, SHORE, step * 1.5));
   // 다리
-  for (let j = 0; j < SPANS; j++) span(j, light, rand, j < 2 ? out.A : j >= SPANS - 2 ? out.B : out.main);
-  for (let j = 1; j < SPANS; j++) if (!inRock(joint(j))) pier(j, light, rand, j === 1 ? out.A : j === SPANS - 1 ? out.B : out.main, out.glow);
+  for (let j = 0; j < SPANS; j++) span(j, light, rand, j < 2 ? out[W] : j >= SPANS - 2 ? out[E] : out.main);
+  const open = (j) => inRock(joint(j)) || GATES[LINE].some(([a, b]) => j > a && j < b);
+  for (let j = 1; j < SPANS; j++) if (!open(j)) pier(j, light, rand, j === 1 ? out[W] : j === SPANS - 1 ? out[E] : out.main, out.glow);
+  for (const g of GATES[LINE]) gate(g, light, out.main);
   // 섬 안: 자갈 바닥, 침목, 다리 머리, 막음대
-  for (const id of ['A', 'B']) {
+  for (const id of RAIL_LINKS[LINE]) {
     const side = SIDE[id];
     out.main.push(ballast(id, light, rand));
     abutment(id, light, rand, out.main);
@@ -941,43 +975,49 @@ function trackParts(light) {
   }
   return out;
 }
-// 양 끝 막음대에서 막음대까지 두 섬을 잇는 철길(세계 좌표. group을 그대로 장면에 넣는다).
+// 양 끝 막음대에서 막음대까지 두 섬을 잇는 철길(세계 좌표. group을 그대로 장면에 넣는다). line: 몇째 줄인가(geo.mjs의 RAIL_LINKS)
 // quality: 'high'(두 모양을 다 갖고 화면에 맞춰 갈아 끼운다) | 'light'(가벼운 모양만)
-export function buildTrack({ quality = 'high' } = {}) {
+export function buildTrack({ quality = 'high', line = 0 } = {}) {
+  return buildLink('rail-track', RAIL_LINKS[line], (light) => onLine(line, () => trackParts(light)), quality);
+}
+// 두 지역을 잇는 길 한 벌(철길, 다리). parts(light) → { main, glow, [지역]: 성한 끝 칸, bad[지역]: 부러진 끝 칸 }
+export function buildLink(name, ends, make, quality = 'high') {
   const lightOnly = quality === 'light';
   const made = {}; // 도형은 처음 만들 때 한 번만 짓는다(그 뒤에는 finish가 이름으로 간직한 것을 쓴다)
-  const parts = (light) => (made[light] ??= trackParts(light));
-  const piece = (name) => {
+  const parts = (light) => (made[light] ??= make(light));
+  const piece = (part) => {
     const one = finish(
-      `rail-track:${name}:${lightOnly ? 'light' : 'high'}`,
+      `${name}:${ends.join('')}:${part}:${lightOnly ? 'light' : 'high'}`,
       () => {
         const bag = new Bag();
-        bag.add(lightOnly ? 'solid' : 'lite', parts(true)[name]);
-        if (!lightOnly) bag.add('hi', parts(false)[name]);
-        if (name === 'main') bag.add('glow', parts(lightOnly).glow);
+        bag.add(lightOnly ? 'solid' : 'lite', parts(true)[part]);
+        if (!lightOnly) bag.add('hi', parts(false)[part]);
+        if (part === 'main') bag.add('glow', parts(lightOnly).glow);
         return bag;
       },
       { swap: !lightOnly },
     );
-    one.name = `track-${name}`;
+    one.name = `${name}-${part}`;
     return one;
   };
   const main = piece('main');
-  const whole = { A: piece('A'), B: piece('B') };
-  const broken = { A: piece('badA'), B: piece('badB') };
-  broken.A.visible = broken.B.visible = false;
+  const whole = {}, broken = {};
   const group = new THREE.Group();
-  group.name = 'rail-track';
-  group.add(main, whole.A, whole.B, broken.A, broken.B);
-  Object.assign(group.userData, { name: 'rail-track', anchor: 4, broken: null });
+  group.name = name;
+  group.add(main);
+  for (const id of ends) {
+    group.add((whole[id] = piece(id)), (broken[id] = piece(`bad${id}`)));
+    broken[id].visible = false;
+  }
+  Object.assign(group.userData, { name, anchor: 4, broken: null });
   return {
     group,
-    // 지진: 'A'나 'B'면 그 섬 쪽 다리가 부러진 모습, null이면 성한 모습. 모습이 바뀌었으면 true
+    // 지진: 두 끝 지역의 이름을 주면 그 섬 쪽 다리가 부러진 모습, null이면 성한 모습. 모습이 바뀌었으면 true
     setBroken(id = null) {
       const next = broken[id] ? id : null;
       if (next === group.userData.broken) return false;
       group.userData.broken = next;
-      for (const k of ['A', 'B']) {
+      for (const k of ends) {
         whole[k].visible = next !== k;
         broken[k].visible = next === k;
       }
@@ -1007,4 +1047,4 @@ function headLamp(wx, light, solid, glow) {
 }
 
 // 바다 볼거리(sights.mjs)가 함께 쓰는 도구: 철길 좌표에 맞춰 놓기, 밑면 없는 널, 자갈과 돌의 빛깔
-export { railFrame, lay, slab, GRAVEL, PIER };
+export { railFrame, lay, slab, barrier, stonePier, GRAVEL, PIER };

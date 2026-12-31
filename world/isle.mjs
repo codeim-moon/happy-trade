@@ -1,15 +1,18 @@
 // 섬 하나 짓기: 땅, 건물과 소품(재질별로 한 덩어리로 합침), 나무와 밭, 걷는 길, 누를 수 있는 대상, 지진 모습.
 import * as THREE from 'three';
 import { MAT, PAL, merge, paint, at, rbox, rngOf } from './kit.mjs';
-import { lookoutOf, CENTER, DECK, GROVE, layoutOf, heightAt, forward, mooring, dNorm, RAIL, MASSIF, keepClear } from './geo.mjs';
+import { LOT, BRIDGE_LINK, lookoutOf, CENTER, DECK, GROVE, layoutOf, heightAt, forward, mooring, dNorm, RAIL, MASSIF, keepClear } from './geo.mjs';
 import { buildTerrainGeometry, makeTerrainMaterial, setGroundClimate, buildDecor, buildCrack } from './terrain.mjs';
-import { plantIsland, plantGrove } from './plants.mjs';
+import { plantIsland, plantGrove, plantPark, addRoundTree, addFruitTree, addConifer, addPalm } from './plants.mjs';
 import { Occupancy, createNav } from './walk.mjs';
 import { buildMassif } from './mountain.mjs';
 
 const HOLE = /* glsl */ `
 if (uHole.z > 0.0 || uNear > 0.0) {
-  float hn = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+  vec2 hp = mod(floor(gl_FragCoord.xy), 4.0); // 4x4 고른 무늬. 제멋대로 찍은 점은 고장 난 화면처럼 보인다
+  vec2 hq = floor(hp * 0.5);
+  vec2 hs = mod(hp, 2.0);
+  float hn = (4.0 * (2.0 * abs(hs.x - hs.y) + hs.y) + 2.0 * abs(hq.x - hq.y) + hq.y + 0.5) / 16.0;
   if (uNear > 0.0 && hn >= smoothstep(uNear * 0.9, uNear, 1.0 / gl_FragCoord.w)) discard;
   if (uHole.z > 0.0 && gl_FragCoord.z < uHole.w) {
     vec2 hd = (gl_FragCoord.xy - uHole.xy) / uHole.z;
@@ -85,6 +88,23 @@ export function makeSkins(shared) {
   const plainHi = hole(MAT.plain, 'plain', false, true);
   const plainSnowHi = hole(MAT.plain, 'plain', true, true);
   const glass = new Map();
+  // 주인공만: 해 쪽 테두리에 따뜻한 빛이 걸려 배경에 묻히지 않는다(모든 물건에 있는 옅은 하늘빛 테두리에 더한다)
+  const rim = (base) => {
+    const material = base.clone();
+    material.onBeforeCompile = (shader, renderer) => {
+      base.onBeforeCompile?.(shader, renderer);
+      shader.uniforms.uSunDir = shared.uSunDir;
+      shader.uniforms.uSunCol = shared.uSunCol;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSunDir, uSunCol;').replace('#include <opaque_fragment>', `{
+          float side = smoothstep(-0.25, 0.5, dot(normalize(normal), normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz)));
+          float thin = smoothstep(0.4, 0.9, 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0));
+          outgoingLight += uSunCol * side * thin * 0.9;
+        }
+        #include <opaque_fragment>`);
+    };
+    material.customProgramCacheKey = () => `${base.customProgramCacheKey()}-rim`;
+    return material;
+  };
   return {
     // 연구소 유리 지붕처럼 비치는 재질도 같은 창을 쓴다
     glassOf: (base) => glass.get(base) ?? glass.set(base, hole(base, 'glass')).get(base),
@@ -96,6 +116,7 @@ export function makeSkins(shared) {
       light: new Map([[MAT.toy, plainSnow], [MAT.glossy, plainSnow], [MAT.glow, glow], [MAT.plain, plainSnow]]),
     },
     person: { high: new Map(), light: new Map([[MAT.toy, MAT.plain], [MAT.glossy, MAT.plain]]) },
+    hero: { high: new Map([[MAT.toy, rim(MAT.toy)], [MAT.glossy, rim(MAT.glossy)]]), light: new Map([[MAT.toy, MAT.plain], [MAT.glossy, MAT.plain]]) },
   };
 }
 export function applySkin(root, table) {
@@ -225,6 +246,12 @@ export function collectTickers(root, into) {
   });
 }
 
+const SIGN_AT = 4.3; // 못 지은 것의 팻말이 서는 곳: 건물과 앞줄 사이 마당
+let ghosts = null;
+function ghostMaterials() {
+  const see = (opacity, color) => new THREE.MeshLambertMaterial({ vertexColors: true, color, transparent: true, opacity, depthWrite: false, emissive: '#5b7f96', emissiveIntensity: 0.35 });
+  return { depth: new THREE.MeshBasicMaterial({ colorWrite: false }), clear: see(0.66, '#f2fbff'), faint: see(0.3, '#e8f4fb') };
+}
 function stakes(w, d) {
   const rand = rngOf(w * 10 + d);
   const parts = [];
@@ -235,7 +262,8 @@ function stakes(w, d) {
   for (const [x, z, len, ry] of [[0, -hz, w, Math.PI / 2], [0, hz, w, Math.PI / 2], [-hx, 0, d, 0], [hx, 0, d, 0]]) parts.push(paint(at(box(0.05, 0.05, len), x, 0.7, z, { ry }), PAL.cloth.white, { shade: 0 }));
   // 쌓아 둔 널빤지와 작은 깃발
   for (let i = 0; i < 4; i++) parts.push(paint(at(box(0.36, 0.1, 2.3), -0.5 + (i % 2) * 0.4, 0.07 + Math.floor(i / 2) * 0.11, 0.2, { ry: 0.5 + (rand() - 0.5) * 0.15 }), PAL.wood[i % 3], { shade: 0.15 }));
-  for (let i = 0; i < 5; i++) parts.push(paint(at(box(0.02, 0.2, 0.2), -hx + ((i + 0.5) * w) / 5, 0.58, hz, { ry: Math.PI / 2 }), i % 2 ? PAL.cloth.yellow : PAL.cloth.red, { shade: 0 }));
+  const flags = Math.round(w / 1.6);
+  for (let i = 0; i < flags; i++) parts.push(paint(at(box(0.02, 0.2, 0.2), -hx + ((i + 0.5) * w) / flags, 0.58, hz, { ry: Math.PI / 2 }), i % 2 ? PAL.cloth.yellow : PAL.cloth.red, { shade: 0 }));
   return merge(parts);
 }
 
@@ -265,6 +293,8 @@ export function buildIsland(id, ctx) {
   // 건물 크기 배율(집·작업장·공장·연구소에만 쓴다. 소품과 선착장은 그대로)
   const K = ctx.buildScale ?? 1;
   isle.buildScale = K;
+  // 공장·연구소 터의 줄 친 자리. 새 땅은 건물 둘레에 마당이 남게 더 넓다
+  const lot = id === 'N' ? LOT : { w: 6.2, d: 5.2 };
   const sizeOf = (obj, fallback) => (obj.userData?.size ?? fallback).map((v) => v * obj.scale.x);
   const topOf = (obj, fallback) => (obj.userData?.anchor ?? fallback) * obj.scale.x;
   const put = (obj, p, lift = 0) => {
@@ -287,7 +317,7 @@ export function buildIsland(id, ctx) {
   // 건물
   const statics = [];
   // 작업장은 그 섬의 물건이 바뀌면 다시 지으므로 섬 덩어리에 합치지 않는다
-  isle.workshop = building(M.buildWorkshop(id, ctx.icon?.(id)), layout.workshop, [6, 5], 'workshop');
+  isle.workshop = layout.workshop && building(M.buildWorkshop(id, ctx.icon?.(id)), layout.workshop, [6, 5], 'workshop');
   isle.icon = ctx.icon?.(id);
   isle.houses = layout.houses.map((h, i) => building(M.buildHouse({ island: id, variant: i }), h, [7, 6], `house-${i}`));
   statics.push(...isle.houses);
@@ -310,13 +340,13 @@ export function buildIsland(id, ctx) {
     plant.segment(x1, z1, x2, z2, 0.6, 'wall');
     solid.segment(x1, z1, x2, z2, 0.32, 'wall');
   }
-  layout.slots.forEach((slot, i) => plant.rect(slot.x, slot.z, 4.2 * K, 3.8 * K, slot.ry, `slot-${i}`));
+  layout.slots.forEach((slot, i) => plant.rect(slot.x, slot.z, (lot.w / 2 + 1.1) * K, (lot.d / 2 + 1.2) * K, slot.ry, `slot-${i}`));
   plant.circle(layout.plot.x, layout.plot.z, 1.2, 'plot');
   layout.residents.forEach((r, i) => {
     plant.circle(r.x, r.z, 1.0, 'resident');
     solid.circle(r.x, r.z, 0.5, `resident-${i}`);
   });
-  const camp = [
+  const camp = id === 'N' ? [] : [
     { name: 'tent', x: s * 8.29, z: -0.93, ry: s * -0.5, r: 1.7 },
     { name: 'tent', x: s * 0.03, z: 13.63, ry: s * 0.4, r: 1.7 },
     { name: 'campfire', x: s * 5.68, z: -1.08, ry: 0, r: 0.7 },
@@ -335,6 +365,8 @@ export function buildIsland(id, ctx) {
     props.push(obj);
     // 장면 카메라가 피해 갈 것(낮은 소품은 주민을 가리지 않으므로 뺀다)
     if (!['bench', 'crate', 'barrel', 'flowerbox'].includes(name)) isle.blockers.push({ x: p.x, z: p.z, r: Math.max(0.35, r) + 0.3 });
+    if (name === 'well') tall.push({ x: p.x, z: p.z, r: 1.1, bottom: 0, top: obj.position.y + 3.4 }); // 지붕이 주인공을 통째로 가린다
+    if (name === 'lamp') tall.push({ x: p.x, z: p.z, r: 0.15, room: 0.2, bottom: 0, top: obj.position.y + 3.2 }); // 기둥이 얼굴을 세로로 가른다
     return obj;
   };
   // 절벽 위 전망 자리의 긴 의자(마을 밖이라 prop의 테두리 검사를 거치지 않는다)
@@ -342,11 +374,22 @@ export function buildIsland(id, ctx) {
   props.push(put(M.buildProp('bench', { island: id }), lookout));
   plant.circle(lookout.x, lookout.z, 2.4, 'prop');
   solid.circle(lookout.x, lookout.z, 0.75, 'prop');
+  if (layout.theme === 'meadow') {
+    // 새 땅에 막 닿은 사람들의 살림: 천막과 모닥불, 선착장 앞에 부려 놓은 이삿짐
+    prop('tent', -11.4, 18.8, 0.9, 1.7);
+    prop('tent', -5.4, 20.6, -0.3, 1.7);
+    prop('campfire', -7.9, 17.6, 0, 0.7);
+    prop('laundry', -16.4, 16.8, 0.5, 0.5);
+    prop('soup', -8.6, 20.0, 0, 0.5);
+    prop('cart', 4.8, 18.4, -0.7, 0.9);
+    for (const [name, x, z, ry, r] of [['crate', 2.7, 17.2, 0.3, 0.55], ['crate', 2.9, 18.7, 1.0, 0.55], ['barrel', 1.6, 18.0, 0, 0.45], ['hay', 0.2, 20.2, 0.4, 1.1], ['bench', -2.7, 9.6, 2.8, 0.7], ['lamp', -3.0, -3.4, 0, 0.3], ['lamp', 3.1, -3.3, 0, 0.3], ['lamp', 5.4, 10.4, 0, 0.3], ['flowerbox', 1.9, -2.1, 0, 0.4], ['flowerbox', -1.9, -2.1, 0, 0.4], ['well', 0, -9.4, 0.3, 0.95]]) prop(name, x, z, ry, r);
+  } else {
   prop('lamp', 8.06, 5.19, 0, 0.3); // 출발 자리 옆(화면 아래 단추에 가리지 않는 곳)
   prop('sign', 15.8, 4.74, -0.5, 0.35, { text: 'dock' });
   prop('crate', 17.68, 1.1, 0.3, 0.55);
   prop('barrel', 18.76, 0.47, 0, 0.45);
   prop('flowerbox', -8.0, -6.14, 0.45, 0.4);
+  }
   if (layout.theme === 'field') {
     const sc = prop('scarecrow', f.x * s + 1.2, f.z - 0.4, 0.5, 0.4);
     if (sc) sc.position.y += 0.05;
@@ -374,7 +417,7 @@ export function buildIsland(id, ctx) {
     prop('bench', 8.43, -3.63, -0.4, 0.7);
     prop('flowerbox', 4.21, -9.3, 0.1, 0.4);
     prop('lamp', -0.47, -6.98, 0, 0.3);
-  } else {
+  } else if (layout.theme === 'beach') {
     prop('lamp', -0.47, -6.98, 0, 0.3);
     prop('bench', -1.31, -3.64, Math.PI, 0.7);
     prop('bench', 6.08, -4.14, Math.PI, 0.7);
@@ -384,7 +427,7 @@ export function buildIsland(id, ctx) {
   for (const p of props) {
     if (p.userData?.name === 'windmill' || (p.userData?.anchor ?? 0) > 4) tall.push({ x: p.position.x, z: p.position.z, r: 1.6, bottom: 0, top: p.position.y + (p.userData.anchor ?? 5) });
   }
-  // 산길이 있는 곳(지평들·대관골): 트럭 타는 곳의 팻말. 심는 자리 표(plant)에는 넣지 않는다(나무·풀을 놓는 주사위 순서가 바뀌지 않게. 대신 심은 뒤에 keepClear로 골라 뺀다)
+  // 트럭 타는 곳의 팻말. 심는 자리 표(plant)에는 넣지 않는다(나무·풀을 놓는 주사위 순서가 바뀌지 않게. 대신 심은 뒤에 keepClear로 골라 뺀다)
   const truckAt = layout.truck;
   if (truckAt && M.buildTruckSign) {
     isle.truckSign = put(M.buildTruckSign({ island: id }), truckAt.sign);
@@ -392,7 +435,8 @@ export function buildIsland(id, ctx) {
     isle.blockers.push({ x: truckAt.sign.x, z: truckAt.sign.z, r: 0.6 });
     props.push(isle.truckSign);
   }
-  // 기찻길이 있는 곳(지평들·목솜섬): 앞길 끝의 작은 역과 승강장, 팻말. 레일 위로는 걷지 못한다
+  if (BRIDGE_LINK.includes(id)) solid.rect(truckAt.x, truckAt.road.at(-1)[3] + truckAt.side * 3, 2.3, 3.5, 0, 'bridge'); // 다리는 트럭으로만 건넌다
+  // 앞길 끝의 작은 역과 승강장, 팻말. 레일 위로는 걷지 못한다
   const railAt = layout.rail;
   if (railAt) {
     if (M.buildStation) {
@@ -516,18 +560,49 @@ export function buildIsland(id, ctx) {
   };
   dress();
 
+  // 건물에 딸린 나무(모형의 userData.trees: [종류, x, z, 크기]). 섬 좌표로 심고 건물에 붙여, 지을 때 함께 솟아오르게 한다. 심은 것(없으면 null)을 돌려준다
+  const TREE = {
+    round: (out, x, z, s, seed) => addRoundTree(out, id, x, z, { s, seed }),
+    blossom: (out, x, z, s, seed) => addRoundTree(out, id, x, z, { s, seed, leaves: PAL.blossom }),
+    fruit: (out, x, z, s, seed) => addFruitTree(out, id, x, z, { s, seed, climate: isle.climate }),
+    pine: (out, x, z, s, seed) => addConifer(out, id, x, z, { s, seed, snow: isle.climate === 'cold' }),
+    palm: (out, x, z, s, seed) => addPalm(out, id, x, z, { s, seed }),
+  };
+  const plantBy = (obj, spot) => {
+    const grove = obj.userData.name === 'grove', list = obj.userData.trees ?? [];
+    if (!grove && !list.length) return null;
+    const [c, sn] = [Math.cos(spot.ry), Math.sin(spot.ry)];
+    const on = (x, z) => [spot.x + (x * c + z * sn), spot.z + (z * c - x * sn)];
+    const planted = grove ? plantGrove(id, GROVE.yard.map((q) => on(...q)), isle.climate) : plantPark(id, []);
+    list.forEach(([kind, x, z, size = 0.62], i) => TREE[kind](planted, ...on(x * K, z * K), size, 470 + i));
+    const trunks = new THREE.Mesh(merge(planted.solid), MAT.toy);
+    trunks.castShadow = trunks.receiveShadow = true;
+    const green = raise(planted);
+    isle.greens.push(green);
+    obj.updateMatrix();
+    const trees = new THREE.Group().add(trunks, ...green.meshes);
+    trees.applyMatrix4(obj.matrix.clone().invert());
+    applySkin(trees, skinOf());
+    obj.add(trees);
+    refreshPlants();
+    return green;
+  };
+  const dropGreen = (green) => green && isle.greens.splice(isle.greens.indexOf(green), 1);
+  let workGreen = null;
+
   const dressWorkshop = (obj) => {
     applySkin(obj, skinOf());
     shadows(obj);
     lodify(obj);
     setDetail(obj, isle.far, ctx.mode() === 'light');
     collectTickers(obj, tickers);
+    workGreen = plantBy(obj, layout.workshop);
   };
-  dressWorkshop(isle.workshop);
-  isle.setProduct = (icon) => {
-    if (!icon || icon === isle.icon) return false;
+  isle.setProduct = (icon, again = false) => {
+    if (!icon || (icon === isle.icon && !again) || !isle.workshop) return false;
     isle.icon = icon;
     const old = isle.workshop;
+    dropGreen(workGreen);
     for (let i = smokes.length - 1; i >= 0; i--) if (smokes[i].obj === old) smokes.splice(i, 1);
     group.remove(old);
     const obj = put(M.buildWorkshop(id, icon), layout.workshop);
@@ -539,7 +614,7 @@ export function buildIsland(id, ctx) {
   };
   // 공장·연구소 터
   layout.slots.forEach((slot, i) => {
-    const mark = new THREE.Mesh(stakes(6.2 * K, 5.2 * K), MAT.toy);
+    const mark = new THREE.Mesh(stakes(lot.w * K, lot.d * K), MAT.toy);
     mark.userData.kit = MAT.toy;
     mark.receiveShadow = true;
     put(mark, slot);
@@ -574,6 +649,7 @@ export function buildIsland(id, ctx) {
       }
     }
   };
+  if (isle.workshop) dressWorkshop(isle.workshop);
   isle.setFar = (far) => {
     if (isle.far === far) return;
     isle.far = far;
@@ -609,7 +685,7 @@ export function buildIsland(id, ctx) {
     for (const mesh of isle.merged) mesh.material = skin.get(mesh.userData.kit) ?? mesh.userData.kit;
     setDetail(group, isle.far, mode === 'light');
     refreshPlants();
-    for (const obj of [isle.workshop, isle.dock, isle.campGroup, ...statics, ...isle.slots.map((x) => x.obj), ...isle.slots.map((x) => x.mark), ...isle.extras]) if (obj) applySkin(obj, skin);
+    for (const obj of [isle.workshop, isle.dock, isle.campGroup, ...statics, ...isle.slots.map((x) => x.obj), ...isle.slots.map((x) => x.mark), ...isle.slots.map((x) => x.ghost), ...isle.extras]) if (obj) applySkin(obj, skin);
   };
   // 기후 바꾸기: 땅빛을 바꾸고 나무·덤불·꽃·풀을 다시 심는다. 건물과 걷는 길은 그대로다. 바뀌었으면 true
   isle.setClimate = (climate) => {
@@ -622,7 +698,8 @@ export function buildIsland(id, ctx) {
       m.setClimate(climate);
       if (isle.far) setDetail(m.group, true);
     }
-    // 하나 더 지은 귤밭의 나무도 새 기후로 다시 심는다
+    // 건물에 딸린 나무도 새 기후로 다시 심는다
+    if (workGreen) isle.setProduct(isle.icon, true);
     for (const slot of isle.slots) {
       if (!slot.green) continue;
       isle.clearSlot(slot.index);
@@ -637,7 +714,7 @@ export function buildIsland(id, ctx) {
   isle.buildSlot = (i) => {
     const slot = isle.slots[i];
     if (!slot || slot.obj) return slot?.obj ?? null;
-    const obj = slot.what === 'lab' ? M.buildLab({ island: id }) : M.buildFactory({ island: id, icon: isle.icon });
+    const obj = slot.town ? M.buildTown(slot.town) : slot.what === 'lab' ? M.buildLab({ island: id }) : M.buildFactory({ island: id, icon: isle.icon });
     put(obj, slot);
     obj.scale.setScalar(K);
     const [w, d] = sizeOf(obj, [7, 6]);
@@ -652,21 +729,7 @@ export function buildIsland(id, ctx) {
     lodify(obj);
     setDetail(obj, isle.far, ctx.mode() === 'light');
     collectTickers(obj, tickers);
-    if (obj.userData.name === 'grove') {
-      // 나무는 섬 좌표로 심고, 건물에 붙여 지을 때 함께 솟아오르게 한다
-      const [c, sn] = [Math.cos(slot.ry), Math.sin(slot.ry)];
-      const planted = plantGrove(id, GROVE.yard.map(([x, z]) => [slot.x + (x * c + z * sn), slot.z + (z * c - x * sn)]), isle.climate);
-      const trunks = new THREE.Mesh(merge(planted.solid), MAT.toy);
-      trunks.castShadow = trunks.receiveShadow = true;
-      slot.green = raise(planted);
-      isle.greens.push(slot.green);
-      obj.updateMatrix();
-      const trees = new THREE.Group().add(trunks, ...slot.green.meshes);
-      trees.applyMatrix4(obj.matrix.clone().invert());
-      applySkin(trees, skinOf());
-      obj.add(trees);
-      refreshPlants();
-    }
+    slot.green = plantBy(obj, slot);
     slot.obj = obj;
     slot.mark.visible = false;
     isle.nav.rebuild();
@@ -677,12 +740,54 @@ export function buildIsland(id, ctx) {
     if (!slot?.obj) return;
     group.remove(slot.obj);
     slot.obj = null;
-    if (slot.green) isle.greens.splice(isle.greens.indexOf(slot.green), 1);
+    dropGreen(slot.green);
     slot.green = null;
     slot.mark.visible = true;
     solid.remove(`slot-${i}`);
     tall.splice(tall.indexOf(slot.tall), 1);
     for (const sm of slot.smokes) smokes.splice(smokes.indexOf(sm), 1);
+    isle.nav.rebuild();
+  };
+
+  // 새 땅의 빈 땅에 비치는 모습: 짓기 전 미리 보기(진하게)와 못 지은 것(흐리게, 팻말과 함께)
+  isle.setGhost = (i, kind = null, faint = false) => {
+    const slot = isle.slots[i];
+    if (!slot || slot.ghostKind === (kind && `${kind}${faint}`)) return;
+    if (slot.ghost) {
+      group.remove(slot.ghost);
+      solid.remove(`ghost-${i}`);
+    }
+    slot.ghost = null;
+    slot.ghostKind = kind && `${kind}${faint}`;
+    if (kind) {
+      const obj = new THREE.Group();
+      const shape = M.buildTown(kind);
+      const skin = (ghosts ??= ghostMaterials());
+      const tint = faint ? skin.faint : skin.clear;
+      for (const mesh of [...shape.children]) {
+        if (!mesh.isMesh || mesh.isInstancedMesh || !mesh.geometry.attributes.position.count) continue;
+        // 깊이만 먼저 그려서, 비치는 건물의 안쪽 벽이 겹쳐 보이지 않게 한다
+        const [deep, face] = [new THREE.Mesh(mesh.geometry, skin.depth), new THREE.Mesh(mesh.geometry, tint)];
+        deep.renderOrder = 3;
+        face.renderOrder = 4;
+        obj.add(deep, face);
+      }
+      obj.userData.anchor = shape.userData.anchor;
+      put(obj, slot);
+      obj.scale.setScalar(K);
+      slot.ghost = obj;
+      if (faint) {
+        const sign = M.buildWishSign(kind);
+        const [fx, fz] = [Math.sin(slot.ry), Math.cos(slot.ry)];
+        const at = { x: slot.x + fx * SIGN_AT, z: slot.z + fz * SIGN_AT };
+        sign.position.set(0, (Y(at.x, at.z) - Y(slot.x, slot.z)) / K, SIGN_AT / K);
+        sign.scale.setScalar(1.05 / K);
+        applySkin(sign, skinOf());
+        shadows(sign);
+        obj.add(sign);
+        solid.rect(at.x, at.z, 0.95, 0.25, slot.ry, `ghost-${i}`);
+      }
+    }
     isle.nav.rebuild();
   };
 
@@ -749,16 +854,30 @@ export function buildIsland(id, ctx) {
       return { anchor: world(r.spot.x, Y(r.spot.x, r.spot.z) + h + 0.25, r.spot.z), stand: front(r.spot, 1.45), look: [r.spot.x, r.spot.z], radius: 1.2 };
     }
     if (kind === 'dock') return { anchor: world(layout.dock.tip[0], DECK + 2.3, layout.dock.tip[1]), stand: [layout.dock.tip[0] - layout.dock.dir[0] * 0.9, layout.dock.tip[1] - layout.dock.dir[1] * 0.9], look: [layout.dock.tip[0] + layout.dock.dir[0] * 3, layout.dock.tip[1] + layout.dock.dir[1] * 3], radius: 2.6, centre: world(layout.dock.x, DECK + 0.4, layout.dock.z) };
-    // 기차역(지평들·목솜섬에만 있다. 나머지는 null)
+    // 기차역(새 땅에는 없다. 없으면 null)
     if (kind === 'station') {
       if (!railAt) return null;
       return { anchor: world(railAt.x, RAIL.y + 3.3, railAt.z), stand: railAt.stand, look: [railAt.x, railAt.z], radius: 2.8, centre: world(railAt.x, RAIL.y + 1.1, railAt.z) };
     }
-    // 트럭 타는 곳(지평들·대관골에만 있다. 나머지는 null)
+    // 트럭 타는 곳(새 땅에는 없다. 없으면 null)
     if (kind === 'truck') {
       if (!truckAt) return null;
       return { anchor: world(truckAt.x, Y(truckAt.x, truckAt.z) + 3.1, truckAt.z), stand: truckAt.stand, look: [truckAt.x, truckAt.z], radius: 2.6, centre: world(truckAt.x, Y(truckAt.x, truckAt.z) + 1.1, truckAt.z) };
     }
+    // 새 땅의 빈 땅 한 칸
+    if (kind === 'lot') {
+      const p = id === 'N' ? isle.slots[arg] : null;
+      if (!p) return null;
+      return { anchor: world(p.x, Y(p.x, p.z) + (p.obj || p.ghost ? topOf(p.obj ?? p.ghost, 5) : 1.7), p.z), stand: front(p, (lot.d / 2) * K + 0.9), look: [p.x, p.z], radius: 4.4, centre: world(p.x, Y(p.x, p.z) + 0.9, p.z) };
+    }
+    // 1차시에 지은 시설. arg는 새 땅에서 지은 칸 번호
+    if (kind === 'town') {
+      const p = isle.slots.find((x) => x.town && x.lot === arg);
+      if (!p?.obj) return null;
+      return { anchor: world(p.x, Y(p.x, p.z) + topOf(p.obj, 5), p.z), stand: p.stand, look: [p.x, p.z], radius: 3.4, centre: world(p.x, Y(p.x, p.z) + 1.6, p.z) };
+    }
+    if (kind === 'workshop' && !layout.workshop) return null;
+    if (kind === 'plot' && id === 'N') return null;
     if (kind === 'workshop') {
       const p = layout.workshop;
       const [, d] = sizeOf(isle.workshop, [6, 5]);
@@ -770,7 +889,7 @@ export function buildIsland(id, ctx) {
     }
     if (kind === 'plot') {
       const next = isle.slots.find((x) => !x.obj) ?? isle.slots[0];
-      return { anchor: world(next.x, Y(next.x, next.z) + (next.obj ? 6 * K : 2.4), next.z), stand: next.index === 2 ? [layout.labStand.x, layout.labStand.z] : [layout.plot.x, layout.plot.z], look: [next.x, next.z], radius: 3.2, centre: world(next.x, Y(next.x, next.z) + 1, next.z), slots: isle.slots };
+      return { anchor: world(next.x, Y(next.x, next.z) + (next.obj ? 6 * K : 2.4), next.z), stand: next.stand ?? (next.index === 2 ? [layout.labStand.x, layout.labStand.z] : [layout.plot.x, layout.plot.z]), look: [next.x, next.z], radius: 3.2, centre: world(next.x, Y(next.x, next.z) + 1, next.z), slots: isle.slots };
     }
     if (kind === 'spot') {
       if (arg === 'dock') return { anchor: world(layout.dock.base[0], DECK + 2.2, layout.dock.base[1]), stand: [layout.dock.base[0] - layout.dock.dir[0] * 2.2, layout.dock.base[1] - layout.dock.dir[1] * 2.2], look: layout.dock.base, radius: 2.2 };
@@ -784,6 +903,8 @@ export function buildIsland(id, ctx) {
     if (kind === 'island') return { anchor: world(0, 9, 0), stand: null, look: [0, 0], radius: 0 };
     return null;
   };
+
+  if (id !== 'N') isle.slots.forEach((slot, i) => slot.town && isle.buildSlot(i)); // 1차시에 지은 마을
 
   isle.dispose = () => {
     group.traverse((node) => {

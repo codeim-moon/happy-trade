@@ -4,10 +4,11 @@
 //   const stage = createStage(el, { send, bar: true });   send({ type:'open'|'world'|'group'|'pick'|'next'|'desk' … })
 //   stage.show({ session, presence, code, join, demo, ui, ahead });
 import { IDS, RULES, goal, helpPlan, isBroken, makes, others, starsUsed, totalHappy, whatIf } from './engine.mjs';
-import { GUESSES, LESSONS, LIKE, MODELS, MODELS_TITLE, REAL, WORDS, dominoCards, quakeNews, sortCards, stepOf, thanksOf, wordHere } from './lesson.mjs';
+import { GUESSES, LESSONS, LIKE, MODELS, MODELS_TITLE, REAL, WORDS, dominoCards, quakeNews, sortCards, stepFor, stepOf, wordHere } from './lesson.mjs';
 import { DAY, josa } from './ko.mjs';
 import { createTradeMap } from './ui/trade-map.mjs';
-import { CHANGE, HELP, TRAIT, WHY, WISH, art, calm, color, esc, flap, groupNo, iconOf, land, landPic, leftOf, mmss, patch, progressOf, reason } from './teacher-kit.mjs';
+import { CHANGE, HELP, TRAIT, WHY, art, calm, color, esc, flap, groupNo, iconOf, land, landPic, leftOf, meetFront, meetTag, mmss, patch, progressOf, reason, wishName } from './teacher-kit.mjs';
+import { BUILDINGS, VILLAGE } from './village.mjs';
 
 const isle = (id) => `style="--c:${color(id)}"`;
 const part = (name, cls = '', tag = 'div') => `<${tag} data-part="${name}" class="${cls}"></${tag}>`;
@@ -21,8 +22,8 @@ const hand = (text = '') => `<p class="hand ${text.length > 80 ? 'long' : text.l
 
 // 낱말 카드 앞면의 그림. 게임에서 겪은 장면을 떠올리게 한다
 const WORD_ART = {
-  희소성: () => `<span class="want">${art('ui-star', 'none').repeat(8)}</span><span class="want">${art('ui-coin').repeat(4)}</span>`,
-  '합리적 선택': () => art('ui-bubble') + art('ui-heart') + art('ui-star'),
+  희소성: (g) => (g.plain ? `<span class="want">${Object.keys(BUILDINGS).map((id) => art(`town-${id}`)).join('')}</span><span class="want">${art('ui-coin').repeat(VILLAGE.budget)}</span>` : `<span class="want">${art('ui-star', 'none').repeat(8)}</span><span class="want">${art('ui-coin').repeat(4)}</span>`),
+  '합리적 선택': (g) => art('ui-bubble') + art('ui-heart') + art(g.plain ? 'ui-coin' : 'ui-star'),
   생산: (g) => madeOf(g, 'goods') + madeOf(g, 'person'),
   소비: (g) => art('face-boy-happy') + madeOf(g, 'goods'),
   교류: (g) => madeOf(g, 'goods') + art('ui-boat') + madeOf(g, 'person'),
@@ -31,7 +32,7 @@ const WORD_ART = {
 const madeOf = (g, as) => art(iconOf(g.islands[IDS.find((id) => g.islands[id].product.as === as)].product));
 
 // 모든 바다의 모둠을 고른 것마다 모은다
-const votes = (v, step, key) => v.session.worlds.flatMap((w, i) => IDS.map((id) => ({ w: i, id, no: groupNo(i, id), value: w.answers[step]?.[id]?.[key] }))).filter((x) => x.value != null);
+const votes = (v, step, key) => v.session.worlds.flatMap((w, i) => IDS.map((id) => ({ w: i, id, no: groupNo(v.session, i, id), value: w.answers[step]?.[id]?.[key] }))).filter((x) => x.value != null);
 const chip = (x) => `<span class="chip" ${isle(x.id)}>${x.no}모둠</span>`;
 const happyToday = (v) => {
   const g = v.g;
@@ -46,10 +47,11 @@ export function revealsOf(v) {
   const { step, g } = v;
   const one = (id, label, more = {}) => ({ id, label, on: v.open(id), ...more });
   switch (step.kind) {
+    case 'village': return [one('towns', '모둠마다 지은 마을 보기')];
     case 'stars': return [one('stars', '모둠마다 붙인 별 보기')];
     case 'revise': return [one('why', '모둠 까닭 보기')];
     case 'words': return [
-      ...(step.id === 'words1' ? [one('names', '모둠이 지은 특산물 이름 보기')] : step.naming ? [one('names', '모둠이 지은 이름 보기')] : []),
+      ...(step.naming ? [one('names', '모둠이 지은 이름 보기')] : []),
       ...step.words.map((w, i) => one(`w${i}`, `낱말 카드: ${w}`, { hidden: true })),
     ];
     case 'guess': return [one('guess', '우리 반 생각 보기')];
@@ -76,14 +78,32 @@ export function revealsOf(v) {
 // html: 걸음이 바뀔 때 한 번. parts: 자료가 바뀔 때마다(바뀐 칸만 다시 그린다). update: 지도와 숫자.
 const MAPS = { html: (side) => `<div class="mapbox" data-map></div><aside class="side">${side}</aside>` };
 
+const joinHtml = (v) => `<section class="join"><h2>반 번호</h2><div class="flap code" data-flap="code"></div><p>태블릿에서 이 주소를 열어요</p>${part('join', 'url')}</section>${part('list', `boarding n${v.session.worlds.length}`)}`;
+const joinUrl = (v) => (v.demo ? '미리 보기에서는 들어올 수 없어요' : esc(v.join || '…'));
+
 const KINDS = {
-  tour: {
-    html: (v) => `<section class="join"><h2>반 번호</h2><div class="flap code" data-flap="code"></div><p>태블릿에서 이 주소를 열어요</p>${part('join', 'url')}</section>${part('list', `boarding n${v.session.worlds.length}`)}`,
+  // 네 모둠이 저마다 마을을 짓는 동안: 누가 들어왔고 다 지었는지. 단추를 누르면 무엇을 지었고 어느 지역이 됐는지 견주어 본다
+  village: {
+    html: joinHtml,
     parts: (v) => ({
-      join: v.demo ? '미리 보기에서는 들어올 수 없어요' : esc(v.join || '…'),
+      join: joinUrl(v),
       list: v.session.worlds.map((w, i) => IDS.map((id) => {
         const n = v.presence[i]?.[id] ?? 0;
-        return `<div class="pass ${n ? 'in' : ''}" ${isle(id)}>${art(iconOf(w.game.islands[id].product))}<div><b>${groupNo(i, id)}모둠</b><span>${land(id)}</span></div>${n ? art('ui-boat', 'boat', '들어왔어요') : ''}</div>`;
+        const made = w.build.done[id];
+        const told = made && v.open('towns');
+        return `<div class="pass ${n ? 'in' : ''}" ${told ? isle(w.build.home[id]) : 'style="--c:#8fc4d1"'}>${art(told ? `town-${made.built[0]}` : 'ui-hammer')}<div><b>${groupNo(v.session, i, id)}모둠</b><span>${told ? `${BUILDINGS[made.built[0]].name}, ${land(w.build.home[id])}` : made ? '다 지었어요' : n ? '짓고 있어요' : '기다려요'}</span></div>${n ? art('ui-boat', 'boat', '들어왔어요') : ''}</div>`;
+      }).join('')).join(''),
+    }),
+    update: (el, v) => flap(el.querySelector('[data-flap="code"]'), v.code),
+  },
+
+  tour: {
+    html: joinHtml,
+    parts: (v) => ({
+      join: joinUrl(v),
+      list: v.session.worlds.map((w, i) => IDS.map((id) => {
+        const n = v.presence[i]?.[id] ?? 0;
+        return `<div class="pass ${n ? 'in' : ''}" ${isle(id)}>${art(iconOf(w.game.islands[id].product))}<div><b>${groupNo(v.session, i, id)}모둠</b><span>${land(id)}</span></div>${n ? art('ui-boat', 'boat', '들어왔어요') : ''}</div>`;
       }).join('')).join(''),
     }),
     update: (el, v) => flap(el.querySelector('[data-flap="code"]'), v.code),
@@ -104,11 +124,11 @@ const KINDS = {
   },
 
   meet: {
-    html: () => `${part('list', 'four faces')}<p class="count">만난 주민 <b data-num="met">0</b>명 / 16명</p>`,
+    html: () => `${part('list', 'four faces')}<p class="count">만난 주민 <b data-num="met">0</b>명 / <b data-num="all">0</b>명</p>`,
     parts: (v) => ({
-      list: IDS.map((id) => `<div class="met" ${isle(id)}>${nameTag(id)}<div>${v.g.islands[id].residents.slice(0, 4).map((r) => `<figure class="${r.met ? 'on' : ''}">${art(`face-${r.type}-${r.met ? 'happy' : 'calm'}`)}<figcaption>${r.met ? `${art(TRAIT[r.fav].art)}${TRAIT[r.fav].name}` : '?'}</figcaption></figure>`).join('')}</div></div>`).join(''),
+      list: IDS.map((id) => `<div class="met" ${isle(id)}>${nameTag(id)}<div>${meetFront(v.g, id).map((r) => `<figure class="${r.met ? 'on' : ''}">${art(`face-${r.type}-${r.met ? 'happy' : 'calm'}`)}<figcaption>${r.met ? `${art(meetTag(v.g, id, r).art)}${meetTag(v.g, id, r).name}` : '?'}</figcaption></figure>`).join('')}</div></div>`).join(''),
     }),
-    nums: (v) => ({ met: IDS.reduce((n, id) => n + v.g.islands[id].residents.slice(0, 4).filter((r) => r.met).length, 0) }),
+    nums: (v) => { const all = IDS.flatMap((id) => meetFront(v.g, id)); return { met: all.filter((r) => r.met).length, all: all.length }; },
   },
 
   revise: {
@@ -126,14 +146,13 @@ const KINDS = {
   },
 
   words: {
-    html: (v) => `${v.step.id === 'words1' || v.step.naming ? part('names', `names ${v.step.naming ? 'bond' : ''}`) : ''}
+    html: (v) => `${v.step.naming ? part('names', 'names bond') : ''}
       <div class="cards c${v.step.words.length}">${v.step.words.map((w, i) => `<button type="button" class="card" data-act="open:w${i}"><span class="front"><span class="art">${WORD_ART[w]?.(v.g) ?? ''}</span><span>${wordHere(w, v.g)}</span><em>이런 일을 뭐라고 할까요?</em></span><span class="back"><b>${w}</b><span>${WORDS[w].easy}</span><small>${WORDS[w].careful}</small></span></button>`).join('')}</div>`,
     parts: (v) => ({
       names: IDS.map((id) => {
-        const p = v.g.islands[id].product;
         const name = v.answers(v.step.id)[id]?.name;
-        const shown = v.open('names') ? (name ? esc(name) : v.world.seats[id] === 'team' ? '아직 짓고 있어요' : p.name) : name ? '정했어요' : '…';
-        return `<div ${isle(id)} class="${v.open('names') && name ? 'on' : ''}">${v.step.naming ? '' : art(iconOf(p))}<span><small>${land(id)}</small><b>${shown}</b></span></div>`;
+        const shown = v.open('names') ? (name ? esc(name) : v.world.seats[id] === 'team' ? '아직 짓고 있어요' : '컴퓨터가 맡았어요') : name ? '정했어요' : '…';
+        return `<div ${isle(id)} class="${v.open('names') && name ? 'on' : ''}"><span><small>${land(id)}</small><b>${shown}</b></span></div>`;
       }).join(''),
     }),
     update: (el, v) => el.querySelectorAll('.card').forEach((c, i) => c.classList.toggle('open', v.open(`w${i}`))),
@@ -185,7 +204,7 @@ const KINDS = {
         }).join(''),
         more: v.ui.pick ? '<button type="button" class="soft" data-act="pick:">네 지역 모두 보기</button>'
           : letter ? `<blockquote ${isle(v.g.quake.island)}>${nameTag(v.g.quake.island, '에서 온 편지')}${hand(letter)}</blockquote>`
-            : `<p>${art('ui-crate')}오간 물건 <b>${sum(row, 'goods')}개</b></p><p>${art(iconOf(v.g.islands[IDS.find((id) => v.g.islands[id].product.as === 'person')].product))}오간 사람 <b>${sum(row, 'person')}명</b></p>${v.step.id === 'result2' && !v.open('before') ? `<p class="gifts">${art('ui-coin')}고마움 동전 ${IDS.map((id) => `<span ${isle(id)}>${land(id)} <b>${thanksOf(v.g, id)}</b></span>`).join('')}</p>` : ''}`,
+            : `<p>${art('ui-crate')}오간 물건 <b>${sum(row, 'goods')}개</b></p><p>${art(iconOf(v.g.islands[IDS.find((id) => v.g.islands[id].product.as === 'person')].product))}오간 사람 <b>${sum(row, 'person')}명</b></p>${v.step.id === 'result2' && !v.open('before') ? `<p class="gifts">${art('ui-coin')}우리 것을 팔아 번 동전 ${IDS.map((id) => `<span ${isle(id)}>${land(id)} <b>${v.g.islands[id].earned}</b></span>`).join('')}</p>` : ''}`,
       };
     },
     nums: (v) => {
@@ -197,7 +216,7 @@ const KINDS = {
   },
 
   sort: {
-    html: (v) => `<div class="bins"><section><h2>만든 일</h2></section><section><h2>쓴 일</h2></section></div>${sortCards(v.g).map((c, i) => `<button type="button" class="deed" data-act="open:${c.id}" data-id="${c.id}" data-to="${c.answer}" style="--i:${i}">${art(`${c.as}-${c.icon}`)}<span>${c.text}</span></button>`).join('')}`,
+    html: (v) => `<div class="bins"><section><h2>생산</h2></section><section><h2>소비</h2></section></div>${sortCards(v.g).map((c, i) => `<button type="button" class="deed" data-act="open:${c.id}" data-id="${c.id}" data-to="${c.answer}" style="--i:${i}">${art(`${c.as}-${c.icon}`)}<span>${c.text}</span></button>`).join('')}`,
     parts: () => ({}),
     update: (el, v) => {
       const row = { make: 0, use: 0 };
@@ -212,7 +231,7 @@ const KINDS = {
 
   quake: {
     html: (v) => `<figure class="scene">${art('scene-quake')}</figure><section class="news"><h2>${quakeNews(v.g.quake.island)}</h2><p class="safe">사람들은 모두 안전해요.</p>
-      <ul><li><b>흔들릴 때</b>책상 아래에서 머리를 지켜요</li><li><b>멈추면</b>계단으로 천천히 나가요</li><li><b>밖에서</b>건물에서 떨어진 넓은 곳으로 가요</li></ul></section>`,
+      <ul><li><b>흔들릴 때</b>책상 아래에서 머리를 지켜요</li><li><b>멈추면</b>질서를 지키며 계단으로 나가요</li><li><b>밖에서</b>건물에서 떨어진 넓은 곳으로 가요</li></ul></section>`,
     parts: () => ({}),
   },
 
@@ -266,7 +285,7 @@ const KINDS = {
     parts: (v) => ({
       wish: !v.open('wish') ? '' : IDS.map((id) => {
         const a = v.answers('whatif')[id] ?? {};
-        return `<div ${isle(id)}>${nameTag(id)}<b>${WISH[a.change] ?? '아직 고르고 있어요'}</b>${hand(a.why)}</div>`;
+        return `<div ${isle(id)}>${nameTag(id)}<b>${wishName(v.g, a.change) ?? '아직 고르고 있어요'}</b>${hand(a.why)}</div>`;
       }).join(''),
     }),
     nums: (v) => Object.fromEntries(['alone', 'nohelp', 'record'].map((k, i) => [`r${i}`, v.open(`r${i}`) ? (whatIf(v.g, k).at(-1)?.total ?? 0) : 0])),
@@ -298,7 +317,7 @@ const KINDS = {
         const on = v.open(`s${i}`);
         b.classList.toggle('open', on);
         const pic = el.querySelectorAll('.way img')[i]; // 열기 전 그림은 이야기마다 다르고, 답(물건·사람·돈)을 알려 주지 않는다
-        const name = on ? { goods: 'ui-crate', people: 'person-doctor', money: 'ui-coin' }[REAL[i].art] : REAL[i].before;
+        const name = on ? REAL[i].pic ?? { goods: 'ui-crate', people: 'person-doctor' }[REAL[i].art] : REAL[i].before;
         if (!pic.src.endsWith(`/${name}.webp`)) pic.src = `./art/${name}.webp`;
         patch(b, on ? `${art({ goods: 'ui-crate', people: 'ui-hammer', money: 'ui-coin' }[REAL[i].like])}<span>${LIKE[REAL[i].like]}</span>` : '<span>우리 게임의 무엇과 닮았나요?</span>');
       });
@@ -314,7 +333,7 @@ const KINDS = {
       const name = v.answers('words1')[id]?.name;
       const p = g.islands[id].product;
       return {
-        list: IDS.map((k) => `<button type="button" data-act="pick:${k}" class="${k === id ? 'on' : ''} ${progressOf(v.session, v.w, k).done ? 'done' : ''}" ${isle(k)}>${art(iconOf(g.islands[k].product))}<span><b>${groupNo(v.w, k)}모둠</b>${land(k)}</span></button>`).join(''),
+        list: IDS.map((k) => `<button type="button" data-act="pick:${k}" class="${k === id ? 'on' : ''} ${progressOf(v.session, v.w, k).done ? 'done' : ''}" ${isle(k)}>${art(iconOf(g.islands[k].product))}<span><b>${groupNo(v.session, v.w, k)}모둠</b>${land(k)}</span></button>`).join(''),
         paper: `<div class="sheet" data-key="${id}" ${isle(id)}><header>${art(iconOf(p), 'big')}<h2>${land(id)}의 ${esc(name || p.name)}</h2></header>
           <section><h3>지진이 났을 때 우리는</h3>${hand(a.q1 || '아직 쓰고 있어요…')}</section><section><h3>우리가 사는 지역이라면</h3>${hand(a.q2 || '아직 쓰고 있어요…')}</section></div>`,
       };
@@ -373,9 +392,9 @@ export function createStage(root, { send, bar = false } = {}) {
   }
 
   function show(raw) {
-    const step = stepOf(raw.session);
     const w = Math.min(raw.ui.world ?? 0, raw.session.worlds.length - 1);
     const world = raw.session.worlds[w];
+    const step = stepFor(stepOf(raw.session), world.game);
     const v = { ...raw, w, world, g: world.game, step, open: (id) => (raw.ui.open ?? []).includes(id), answers: (id) => world.answers[id] ?? {} };
     last = v;
     const lesson = LESSONS[step.lesson - 1];
@@ -384,7 +403,7 @@ export function createStage(root, { send, bar = false } = {}) {
     patch($('h1'), step.kind === 'day' ? `${DAY[v.g.turn]}${step.id === 'day7' ? ', 마지막 날' : ''}` : step.title);
     frame.classList.toggle('demo', !!v.demo);
     frame.dataset.kind = step.kind;
-    patch($('.seas'), v.session.worlds.length > 1 && !['guess', 'why', 'quake', 'sort', 'real', 'tour'].includes(step.kind) ? v.session.worlds.map((_, i) => `<button type="button" data-act="world:${i}" aria-pressed="${i === w}">바다 ${i + 1}</button>`).join('') : '');
+    patch($('.seas'), v.session.worlds.length > 1 && !['guess', 'why', 'quake', 'sort', 'real', 'tour', 'village'].includes(step.kind) ? v.session.worlds.map((_, i) => `<button type="button" data-act="world:${i}" aria-pressed="${i === w}">바다 ${i + 1}</button>`).join('') : '');
 
     const key = `${step.id} ${w}`;
     kind = KINDS[step.kind];
@@ -394,7 +413,7 @@ export function createStage(root, { send, bar = false } = {}) {
       map = null;
       shown.clear();
       wasPlaying = 0;
-      main.className = `k-${step.kind}`;
+      main.className = `k-${step.kind === 'village' ? 'tour' : step.kind}`; // 두 걸음은 같은 짜임(반 번호와 들어온 모둠)을 쓴다
       main.innerHTML = kind.html(v);
       main.classList.remove('enter');
       void main.offsetWidth;

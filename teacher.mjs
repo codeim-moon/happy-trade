@@ -1,11 +1,11 @@
 // 선생님 화면. 수업을 열고(시작), 넘기고(조종석), 보여 준다(큰 화면은 teacher-stage.mjs).
 // 수업 기록은 이 브라우저에도 간직한다. 서버가 꺼졌다 켜져도 room.mjs가 그 기록으로 같은 번호를 다시 연다.
-import { CLIMATES, DEFAULT_PICKS, IDS, ISLANDS, JOYS, climateOf, productOf, totalHappy } from './engine.mjs';
-import { LESSONS, SCRIPT, STEP, firstOf, reviveSession, stepOf } from './lesson.mjs';
+import { CLIMATES, DEFAULT_PICKS, IDS, ISLANDS, climateOf, totalHappy } from './engine.mjs';
+import { LESSONS, SCRIPT, STEP, VILLAGE_STEP, firstOf, reviveSession, stepFor, stepOf } from './lesson.mjs';
 import { DAY, josa } from './ko.mjs';
 import { createTeacherRoom, openTeacherRoom, whereToJoin } from './room.mjs';
 import { createStage, revealsOf } from './teacher-stage.mjs';
-import { art, color, esc, flap, groupNo, iconOf, land, landPic, leftOf, mmss, nextStep, patch, progressOf, stillWorking, writings } from './teacher-kit.mjs';
+import { art, color, esc, flap, groupNo, iconOf, land, landPic, leftOf, mmss, nextStep, patch, progressOf, stillWorking, teamName, writings } from './teacher-kit.mjs';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -57,25 +57,13 @@ function ask(text, choices) {
 // ── 시작 화면 ───────────────────────────────────────────────────────
 function start() {
   page('start');
-  const form = { worlds: 1, quake: 'C', picks: structuredClone(DEFAULT_PICKS), fresh: { goods: 'B', person: 'D' } };
+  const form = { worlds: 1, quake: 'C', picks: structuredClone(DEFAULT_PICKS) }; // picks에서 고르는 것은 기후뿐이다. 특산물은 아이들이 마을을 지은 뒤에 고른다
   const say = (text) => ($('start-say').textContent = text);
-  const slots = { goods: ['A', 'B'], person: ['C', 'D'] };
 
   function draw() {
     patch($('groups'), [1, 2, 3].map((n) => `<button type="button" role="radio" aria-checked="${n === form.worlds}" value="${n}"><b>${n * 4}</b>모둠</button>`).join(''));
     patch($('quakes'), IDS.map((id) => `<button type="button" role="radio" aria-checked="${id === form.quake}" value="${id}" style="--c:${color(id)}">${landPic(id)}${land(id)}</button>`).join(''));
-    patch($('picked'), IDS.map((id) => {
-      const p = productOf(form.picks[id]);
-      return `<div style="--c:${color(id)}">${art(iconOf(p))}<span><small>${land(id)}</small><b>${p.name}</b></span></div>`;
-    }).join(''));
-    patch($('climates'), IDS.map((id) => `<div role="radiogroup" aria-label="${land(id)}의 기후" style="--c:${color(id)}">${CLIMATES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === climateOf(form.picks[id]).id}" data-island="${id}" value="${c.id}" title="${c.name}. ${c.hint}">${c.term}</button>`).join('')}</div>`).join(''));
-    const by = Object.fromEntries(IDS.map((id) => [`${form.picks[id].as} ${form.picks[id].joy}`, id]));
-    const tile = (joy, as) => {
-      const p = productOf({ joy: joy.id, as });
-      const mine = by[`${as} ${joy.id}`];
-      return `<button type="button" data-joy="${joy.id}" data-as="${as}" aria-pressed="${!!mine}" ${mine ? `style="--c:${color(mine)}"` : ''}>${art(iconOf(p))}<span>${p.name}</span></button>`;
-    };
-    patch($('joys'), JOYS.map((j) => `<div><b>${j.name}</b>${tile(j, 'goods')}${tile(j, 'person')}</div>`).join(''));
+    patch($('climates'), IDS.map((id) => `<div role="radiogroup" aria-label="${land(id)}의 기후" style="--c:${color(id)}"><b>${landPic(id)}${land(id)}</b>${CLIMATES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === climateOf(form.picks[id]).id}" data-island="${id}" value="${c.id}" title="${c.name}. ${c.hint}">${c.term}</button>`).join('')}</div>`).join(''));
   }
   $('groups').onclick = (e) => {
     const n = Number(e.target.closest('button')?.value);
@@ -84,15 +72,6 @@ function start() {
   };
   $('quakes').onclick = (e) => {
     form.quake = e.target.closest('button')?.value ?? form.quake;
-    draw();
-  };
-  // 새로 누른 것이 들어오면, 같은 쪽에서 먼저 고른 것이 나간다.
-  $('joys').onclick = (e) => {
-    const { joy, as } = e.target.closest('button')?.dataset ?? {};
-    if (!joy || slots[as].some((id) => form.picks[id].joy === joy)) return;
-    const id = slots[as].find((k) => k !== form.fresh[as]);
-    form.picks[id] = { ...form.picks[id], joy, as }; // 그 섬의 기후는 그대로 둔다
-    form.fresh[as] = id;
     draw();
   };
   $('climates').onclick = (e) => {
@@ -105,7 +84,7 @@ function start() {
 
   const kept = shelf.list();
   patch($('kept'), kept.length ? kept.map((x, i) => {
-    const step = SCRIPT[x.session.at];
+    const step = stepOf(x.session);
     return `<button type="button" value="${i}"><b>${esc(x.code)}</b><span>${stamp(x.savedAt)}<small>${step.lesson}차시, ${step.title}</small></span></button>`;
   }).join('') : '<p>아직 간직한 수업이 없어요.</p>');
 
@@ -120,7 +99,7 @@ function start() {
       document.body.classList.remove('busy');
     }
   }
-  $('go').onclick = () => enter(() => createTeacherRoom({ worlds: form.worlds, picks: form.picks, quakeIsland: form.quake }));
+  $('go').onclick = () => enter(() => createTeacherRoom({ worlds: form.worlds, picks: form.picks, quakeIsland: form.quake, building: true }));
   $('kept').onclick = (e) => {
     const x = kept[e.target.closest('button')?.value];
     if (x) enter(() => openTeacherRoom({ code: x.code, key: x.key, session: x.session, savedAt: x.savedAt }), x.code);
@@ -159,7 +138,7 @@ function openDesk(room, was) {
   const helper = () => {
     const v = view();
     const world = v.session.worlds[ui.world];
-    return { ...v, w: ui.world, world, g: world.game, step: stepOf(v.session), open: (id) => ui.open.includes(id), answers: (id) => world.answers[id] ?? {} };
+    return { ...v, w: ui.world, world, g: world.game, step: stepFor(stepOf(v.session), world.game), open: (id) => ui.open.includes(id), answers: (id) => world.answers[id] ?? {} };
   };
 
   async function send(msg) {
@@ -178,14 +157,14 @@ function openDesk(room, was) {
   let asking = false;
   async function next() {
     if (asking || !nextStep(room.session)) return;
-    const from = room.session.at;
+    const from = stepOf(room.session).id;
     const rest = stillWorking(room.session);
     if (rest.length) {
       asking = true;
-      const names = rest.slice(0, 4).map(({ w, id }) => (room.session.worlds.length > 1 ? `${groupNo(w, id)}모둠` : `${land(id)}`)).join(', ');
+      const names = rest.slice(0, 4).map(({ w, id }) => teamName(room.session, w, id)).join(', ');
       const go = await ask(`아직 ${josa(rest.length > 4 ? `${names} 말고도 여러 모둠` : names, '이')} 하고 있어요.`, ['기다릴게요', '그래도 다음으로']);
       asking = false;
-      if (!go || room.session.at !== from) return;
+      if (!go || stepOf(room.session).id !== from) return;
     }
     try {
       await room.next();
@@ -268,7 +247,7 @@ function openDesk(room, was) {
           return `<tr><th>${label}</th>${cells}</tr>`;
         }).join('')}</tbody>`;
       }).join('');
-      const names = IDS.map((id) => `<th style="--c:${color(id)}">${art(iconOf(world.game.islands[id].product))}<span>${groupNo(w, id)}모둠<br>${land(id)}</span></th>`).join('');
+      const names = IDS.map((id) => `<th style="--c:${color(id)}">${art(iconOf(world.game.islands[id].product))}<span>${groupNo(room.session, w, id)}모둠${room.session.building ? '' : `<br>${land(id)}`}</span></th>`).join('');
       return `<section><header><h1>행복한 사람을 만드는 경제교류${one ? '' : `, 바다 ${w + 1}`}</h1><p>${new Date().toLocaleDateString('ko-KR', { dateStyle: 'long' })}${room.demo ? ', 미리 보기(가짜 반)' : ''}. 네 지역이 함께 행복하게 한 주민 ${totalHappy(world.game)}명</p></header>
         <table><thead><tr><th></th>${names}</tr></thead>${lessons || '<tbody><tr><td colspan="5">아직 아이들이 쓴 글이 없어요.</td></tr></tbody>'}</table></section>`;
     }).join('');
@@ -282,10 +261,11 @@ function openDesk(room, was) {
   // ── 그리기 ──
   function draw() {
     const s = room.session;
-    const step = stepOf(s);
-    if (ui.step !== step.id) Object.assign(ui, { step: step.id, open: [], pick: '', plays: 0 });
+    const { id: now } = stepOf(s);
+    if (ui.step !== now) Object.assign(ui, { step: now, open: [], pick: '', plays: 0 });
     ui.world = Math.min(ui.world, s.worlds.length - 1);
     const v = helper();
+    const { step } = v;
 
     flap($('code'), room.code);
     patch($('join'), room.demo ? '미리 보기(가짜 반)' : esc(join || '찾고 있어요'));
@@ -297,7 +277,9 @@ function openDesk(room, was) {
     patch($('route'), LESSONS.map((l) => {
       const here = l.n === step.lesson;
       const past = l.n < step.lesson;
-      const stops = !here ? '' : `<ol>${SCRIPT.map((x, i) => ({ x, i })).filter(({ x, i }) => x.lesson === l.n && (!x.skip || i === s.at || (i > s.at ? !x.skip(s) : false))).map(({ x, i }) => `<li class="${i < s.at ? 'past' : i === s.at ? 'here' : ''}" ${i === s.at ? 'aria-current="step"' : ''}>${x.title}${x.id === 'quake' && i > s.at ? quakePicker(s) : ''}</li>`).join('')}</ol>`;
+      const at = s.building ? -1 : s.at;
+      const town = l.n === 1 && (s.building || s.worlds[0].place) ? `<li class="${s.building ? 'here' : 'past'}" ${s.building ? 'aria-current="step"' : ''}>${VILLAGE_STEP.title}</li>` : '';
+      const stops = !here ? '' : `<ol>${town}${SCRIPT.map((x, i) => ({ x, i })).filter(({ x, i }) => x.lesson === l.n && (!x.skip || i === at || (i > at ? !x.skip(s) : false))).map(({ x, i }) => `<li class="${i < at ? 'past' : i === at ? 'here' : ''}" ${i === at ? 'aria-current="step"' : ''}>${stepFor(x, v.g).title}${x.id === 'quake' && i > at ? quakePicker(s) : ''}</li>`).join('')}</ol>`;
       return `<li class="${here ? 'now' : past ? 'past' : ''}"><b>${l.n}차시</b><span>${l.title}</span>${stops}</li>`;
     }).join(''));
 
@@ -317,10 +299,10 @@ function openDesk(room, was) {
     patch($('isles'), ['C', 'D', 'A', 'B'].map((id) => tag(v, id)).join(''));
 
     const after = nextStep(s);
-    patch($('next'), after ? `<span>다음</span><b>${after.lesson !== step.lesson ? `${after.lesson}차시, ` : ''}${after.kind === 'day' ? DAY[v.g.turn + 1] ?? after.title : after.title}</b>` : '<span>끝</span><b>수업을 모두 마쳤어요</b>');
+    patch($('next'), after ? `<span>다음</span><b>${after.lesson !== step.lesson ? `${after.lesson}차시, ` : ''}${after.kind === 'day' ? DAY[v.g.turn + 1] ?? after.title : stepFor(after, v.g).title}</b>` : '<span>끝</span><b>수업을 모두 마쳤어요</b>');
     $('next').disabled = !after;
     $('next').classList.toggle('ready', !!after && !rest.length);
-    patch($('wait'), failed ? `<em>${esc(failed)}</em>` : !after ? '저장 파일을 받아 두면 아이들 글을 다시 볼 수 있어요.' : rest.length ? `아직 하고 있는 ${s.worlds.length > 1 ? '모둠' : '지역'}: ${rest.map(({ w, id }) => `<b style="--c:${color(id)}">${s.worlds.length > 1 ? `${groupNo(w, id)}모둠` : land(id)}</b>`).join(' ')}` : '모두 마쳤어요. 다음으로 넘어가도 돼요.');
+    patch($('wait'), failed ? `<em>${esc(failed)}</em>` : !after ? '저장 파일을 받아 두면 아이들 글을 다시 볼 수 있어요.' : rest.length ? `아직 하고 있는 ${s.building || s.worlds.length > 1 ? '모둠' : '지역'}: ${rest.map(({ w, id }) => `<b style="--c:${s.building ? '#8fc4d1' : color(id)}">${teamName(s, w, id)}</b>`).join(' ')}` : '모두 마쳤어요. 다음으로 넘어가도 돼요.');
 
     const { state, tries } = room.status;
     const alarm = state === 'retry' ? `서버와 끊겨서 다시 잇고 있어요${tries > 1 ? ` (${tries}번째)` : ''}. ${tries > 3 ? `${AT_HOME ? '교실 서버 창이 꺼졌으면 다시 켜 주세요.' : '쉬던 서버가 깨어나는 데 1분쯤 걸려요.'} 수업 기록은 이 컴퓨터에 있어서 그대로 이어져요.` : ''}`
@@ -398,7 +380,7 @@ function tag(v, id) {
   const p = progressOf(v.session, v.w, id);
   const n = v.presence[v.w]?.[id] ?? 0;
   const who = p.bot ? '컴퓨터가 맡았어요' : n ? `기기 ${n}대` : '잠깐 끊겼어요';
-  return `<article class="${p.bot ? 'bot' : p.done ? 'done' : ''}" style="--c:${color(id)}"><header>${art(iconOf(v.g.islands[id].product))}<b>${groupNo(v.w, id)}모둠 ${land(id)}</b><small class="${!p.bot && !n ? 'gone' : ''}">${who}</small></header>
+  return `<article class="${p.bot ? 'bot' : p.done ? 'done' : ''}" style="--c:${v.session.building ? '#8fc4d1' : color(id)}"><header>${art(v.session.building ? 'ui-hammer' : iconOf(v.g.islands[id].product))}<b>${groupNo(v.session, v.w, id)}모둠${v.session.building ? '' : ` ${land(id)}`}</b><small class="${!p.bot && !n ? 'gone' : ''}">${who}</small></header>
     ${p.dots.length ? `<div class="dots">${p.dots.map((d) => `<span class="${d.on ? 'on' : ''}">${art(d.art)}${d.label ? `<small>${d.label}</small>` : ''}</span>`).join('')}</div>` : ''}
     ${p.say ? `<p class="say">${p.say}</p>` : ''}${p.pick ? `<p class="pick">${p.pick.art ? art(p.pick.art) : ''}${esc(p.pick.text)}</p>` : ''}${p.text ? `<p class="hand">${esc(p.text)}</p>` : ''}</article>`;
 }
@@ -426,5 +408,6 @@ if (params.get('view') === 'stage') mirror();
 else if (params.get('demo') === '1' || document.documentElement.dataset.only === 'solo') {
   const { createDemoRoom } = await import('./teacher-demo.mjs');
   const step = params.get('step');
-  openDesk(createDemoRoom({ step: step && STEP[step] ? step : SCRIPT[firstOf(Number(params.get('lesson')) || 1)].id, worlds: Math.min(3, Number(params.get('worlds')) || 1), quakeIsland: ISLANDS[params.get('quake')] ? params.get('quake') : 'C' }));
+  const lesson = Number(params.get('lesson')) || 1;
+  openDesk(createDemoRoom({ step: step && STEP[step] ? step : lesson === 1 ? 'village' : SCRIPT[firstOf(lesson)].id, worlds: Math.min(3, Number(params.get('worlds')) || 1), quakeIsland: ISLANDS[params.get('quake')] ? params.get('quake') : 'C' }));
 } else start();

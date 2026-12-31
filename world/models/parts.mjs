@@ -149,7 +149,10 @@ class SwapMesh extends THREE.Mesh {
       set: (v) => { if (v) other = v === base || v === full ? null : v; },
       enumerable: true, configurable: true,
     });
-    this.onBeforeRender = (renderer, scene, camera, geometry, mat) => { cur = lightOf(mat) ? base : full; };
+    // userData.reach: 카메라가 이만큼(m)보다 멀면 고화질에서도 가벼운 모양을 쓴다(바다 건너의 긴 철길과 다리)
+    const ball = new THREE.Sphere();
+    const away = (camera) => this.userData.reach && ball.copy(full.boundingSphere ?? (full.computeBoundingSphere(), full.boundingSphere)).applyMatrix4(this.matrixWorld).distanceToPoint(camera.position) > this.userData.reach;
+    this.onBeforeRender = (renderer, scene, camera, geometry, mat) => { cur = lightOf(mat) || away(camera) ? base : full; };
     if (castCount !== Infinity) {
       this.onBeforeShadow = (renderer, object, camera, shadowCamera, geometry) => { if (geometry === full) geometry.setDrawRange(0, castCount); };
       this.onAfterShadow = (renderer, object, camera, shadowCamera, geometry) => { if (geometry === full) geometry.setDrawRange(0, Infinity); };

@@ -2,7 +2,7 @@
 // 가벼운 화면은 아래 SEA_GLSL(처음 것 그대로), 고화질은 SEA_HIGH_GLSL을 쓴다.
 import * as THREE from 'three';
 import { PAL } from './kit.mjs';
-import { IDS, CENTER, PHASE, R, ROCKS, coastField, linkDistAt } from './geo.mjs';
+import { IDS, CENTER, LAND, PHASE, R, ROCKS, SHARP, SWELL, coastField, linkDistAt, swellHeight } from './geo.mjs';
 import { CLOUD_GLSL } from './look.mjs';
 
 export const MAX_BOATS = 6;
@@ -24,16 +24,39 @@ ${ROCKS.map((o) => `  ld = min(ld, length(p - vec2(${f(o.x)}, ${f(o.z)})) - ${f(
   return ld;
 }
 `;
-let coastMap = null; // 바다와 모래사장(terrain.mjs)이 한 장을 함께 쓴다
+const coastMaps = new Map(); // 바다와 모래사장(terrain.mjs)이 한 장을 함께 쓴다. 외딴 땅(geo.mjs의 LAND)은 따로 한 장
 export function coastTexture() {
-  if (coastMap) return coastMap;
-  const texture = new THREE.DataTexture(Uint16Array.from({ length: FIELD.d.length * 2 }, (_, i) => THREE.DataUtils.toHalfFloat((i % 2 ? FIELD.k : FIELD.d)[i >> 1])), FIELD.w, FIELD.h, THREE.RGFormat, THREE.HalfFloatType);
+  if (coastMaps.has(LAND)) return coastMaps.get(LAND);
+  const now = coastField(); // 표의 크기는 땅이 바뀌어도 같다(위 셰이더 글이 FIELD의 크기를 쓴다)
+  const texture = new THREE.DataTexture(Uint16Array.from({ length: now.d.length * 2 }, (_, i) => THREE.DataUtils.toHalfFloat((i % 2 ? now.k : now.d)[i >> 1])), FIELD.w, FIELD.h, THREE.RGFormat, THREE.HalfFloatType);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
-  return (coastMap = texture);
+  coastMaps.set(LAND, texture);
+  return texture;
 }
 // 물가까지 거리(m, 땅 쪽이 -)를 읽는 글. 세계 좌표를 넣는다
 export const COAST_GAP_GLSL = `uniform sampler2D uCoast;\nfloat coastGap(vec2 p) { return texture2D(uCoast, (p - vec2(${f(FIELD.x0)}, ${f(FIELD.z0)}) + 0.5) / vec2(${f(FIELD.w)}, ${f(FIELD.h)})).r; }\n`;
+
+// ── 낮은 너울(고화질에서만) ── 식과 숫자는 geo.mjs의 SWELL
+const SWELL_TOP = SWELL.reduce((sum, w) => sum + w[4], 0);
+const CALM = [2.5, 9]; // 물가에서 이만큼(m) 떨어진 데서 일기 시작해 다 인다: 선착장, 모래사장, 바위 둘레는 잔잔하다
+const GRID = { half: 60, cell: 1.25 }; // 카메라 앞 이만큼만 촘촘한 그물로 그린다. 그 밖은 평평한 판이다
+const SWELL_GLSL = /* glsl */ `
+uniform vec4 uSwell; // 그물 가운데 x, z, 세기, 0
+// 높이(m)와 기울기(slope)
+float swellAt(vec2 p, float t, out vec2 slope) {
+  float h = 0.0;
+  slope = vec2(0.0);
+${SWELL.map(([x, z, len, w, a]) => `  {
+    float ph = dot(p, vec2(${f(x)}, ${f(z)})) * ${f((Math.PI * 2) / len)} - t * ${f(w)};
+    float s = 0.5 + 0.5 * sin(ph);
+    float q = pow(max(s, 0.0001), ${f(SHARP - 1)});
+    h += ${f(a)} * (2.0 * q * s - 1.0);
+    slope += vec2(${f(x)}, ${f(z)}) * (${f(a * SHARP * ((Math.PI * 2) / len))} * q * cos(ph));
+  }`).join('\n')}
+  return h;
+}
+`;
 
 const SEA_GLSL = /* glsl */ `
 uniform vec4 uIsle[4];
@@ -141,6 +164,7 @@ uniform vec4 uRing[${RING_N * 4}]; // 섬마다 ${RING_N}개: x, z, 반지름, �
 vec3 seaFar;
 varying vec2 vWp;
 ${CLOUD_GLSL}
+${SWELL_GLSL}
 float whash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float wnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -197,6 +221,16 @@ vec3 seaColor(out vec3 emit) {
   g += (vec2(wnoise(p * 1.9 + uTime * vec2(0.35, 0.12)), wnoise(p * 1.9 + vec2(5.2, 1.3) - uTime * vec2(0.1, 0.3))) - 0.5) * 0.16;
   if (fine > 0.0) g += (vec2(wnoise(p * 4.3 - uTime * 0.4), wnoise(p * 4.3 + 9.1 + uTime * 0.33)) - 0.5) * 0.08 * fine;
   g *= 0.35 + 0.65 * fine;
+  // 너울: 해를 보는 비탈은 밝고 반대쪽은 짙다. 마루는 얇아서 햇빛이 비쳐 옥색이 된다(해를 마주 볼 때 더)
+  vec2 slope;
+  float rise = smoothstep(${f(CALM[0])}, ${f(CALM[1])}, sd) * uSwell.z;
+  float swell = swellAt(p, uTime, slope) * rise / ${f(SWELL_TOP)};
+  slope *= rise * (0.4 + 0.6 * fine);
+  g += slope * 0.8;
+  float crest = smoothstep(0.1, 0.75, swell);
+  float toSun = max(dot(normalize(-V.xz), normalize(uSunDir.xz)), 0.0);
+  c *= 1.0 - 0.75 * dot(slope, normalize(uSunDir.xz)) - 0.1 * smoothstep(0.0, 0.7, -swell) * fine;
+  c += vec3(0.04, 0.25, 0.2) * crest * (0.35 + 0.65 * toSun * toSun) * (0.3 + 0.7 * fine);
   vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
   float sunSide = pow(max(dot(normalize(-V.xz), normalize(uSunDir.xz)), 0.0), 4.0);
   float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
@@ -287,6 +321,12 @@ vec3 seaColor(out vec3 emit) {
     float vee = abs(abs(across) - (0.7 + behind * 0.3));
     foam = max(foam, (1.0 - smoothstep(0.0, 0.16, vee)) * smoothstep(0.0, 1.0, behind) * (1.0 - smoothstep(2.0, 9.0, behind)) * b.w * smoothstep(0.28, 0.66, lace) * 0.6);
   }
+  // 높이 솟은 마루에만 잘게 끊긴 거품
+  if (swell > 0.4 && fine > 0.0) {
+    vec2 along = vec2(dot(p, vec2(0.87, 0.48)) * 2.6, dot(p, vec2(-0.48, 0.87)) * 0.9); // 마루를 따라 길게
+    float lace = wnoise(along + n1) * 0.45 + wnoise(p * 4.7 - uTime * 0.25) * 0.3 + wnoise(p * 10.3 + uTime * 0.3) * 0.25;
+    foam = max(foam, smoothstep(0.45, 0.95, swell) * smoothstep(0.5, 0.78, lace) * 0.75 * fine);
+  }
   foam = clamp(foam, 0.0, 1.0);
   c = mix(c, uFoam * mix(0.86, 1.0, cl), foam * 0.92);
   emit *= 1.0 - foam;
@@ -348,6 +388,35 @@ export function findRings(roots, max = RING_N) {
   return rings.sort((p, q) => q.r - p.r).slice(0, max);
 }
 
+const ramp = (a, b, v) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const ahead = new THREE.Vector3();
+function seaNet() {
+  const { half, cell } = GRID;
+  const n = (half * 2) / cell;
+  const pos = [];
+  const index = [];
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) pos.push(i * cell - half, 0, j * cell - half);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const a = j * (n + 1) + i;
+    index.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+  }
+  const far = 1500;
+  const near = half - cell; // 한 칸 겹쳐 틈을 막는다
+  for (const [x0, z0, x1, z1] of [[-far, -far, far, -near], [-far, near, far, far], [-far, -near, -near, near], [near, -near, far, near]]) {
+    const a = pos.length / 3;
+    pos.push(x0, 0, z0, x0, 0, z1, x1, 0, z0, x1, 0, z1);
+    index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setIndex(index);
+  return g;
+}
+
 export function createSea(shared) {
   const uniforms = {
     uIsle: { value: IDS.map((id) => new THREE.Vector4(CENTER[id][0], CENTER[id][1], PHASE[id][0], PHASE[id][1])) },
@@ -369,6 +438,7 @@ export function createSea(shared) {
     uSunCol: shared.uSunCol,
     uSkyLo: { value: new THREE.Color('#eef0e8') },
     uSkyHi: { value: new THREE.Color('#9cc4e6') },
+    uSwell: { value: new THREE.Vector4(0, 0, 0, 0) },
     uRing: { value: Array.from({ length: RING_N * 4 }, () => new THREE.Vector4(0, 0, 0, 0)) },
   };
   const make = (high) => {
@@ -377,11 +447,17 @@ export function createSea(shared) {
       if (high) {
         Object.assign(shader.uniforms, hiUniforms);
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec2 vWp;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xz;');
+          .replace('#include <common>', `#include <common>\nvarying vec2 vWp;\nuniform float uTime;\n${SWELL_GLSL}${LINK_GLSL}`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+vWp = (modelMatrix * vec4(transformed, 1.0)).xz;
+{
+  vec2 off = abs(vWp - uSwell.xy), slope;
+  float edge = 1.0 - smoothstep(${f(GRID.half - 18)}, ${f(GRID.half - 4)}, max(off.x, off.y));
+  if (edge * uSwell.z > 0.0) transformed.y += swellAt(vWp, uTime, slope) * edge * uSwell.z * smoothstep(${f(CALM[0])}, ${f(CALM[1])}, linkDist(vWp));
+}`);
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>\n#define SEA_FAR vec3(0.56, 0.76, 0.88)\n${SEA_HIGH_GLSL}`)
-          .replace('#include <fog_fragment>', '#ifdef USE_FOG\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * seaFar, 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));\n#endif')
+          .replace('#include <fog_fragment>', '#ifdef USE_FOG\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogTone() * seaFar, 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));\n#endif')
           .replace('#include <color_fragment>', 'vec3 seaEmit;\ndiffuseColor.rgb = seaColor(seaEmit);')
           .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += seaEmit;');
         return;
@@ -393,7 +469,7 @@ export function createSea(shared) {
       shader.fragmentShader = shader.fragmentShader
         // 고화질은 빛 값에서, 가벼운 화면은 화면 색에서 안개가 섞이므로 곱하는 값이 다르다
         .replace('#include <common>', `#include <common>\n${high ? '#define SEA_HIGH\n#define SEA_FAR vec3(0.5, 0.71, 0.86)\n' : '#define SEA_FAR vec3(0.72, 0.86, 0.94)\n'}${SEA_GLSL}`)
-        .replace('#include <fog_fragment>', '#ifdef USE_FOG\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * seaFar, 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));\n#endif')
+        .replace('#include <fog_fragment>', '#ifdef USE_FOG\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogTone() * seaFar, 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));\n#endif')
         .replace('#include <color_fragment>', 'float seaGlint;\ndiffuseColor.rgb = seaColor(seaGlint);')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(seaGlint);');
     };
@@ -404,12 +480,34 @@ export function createSea(shared) {
   const geometry = new THREE.PlaneGeometry(3000, 3000, 1, 1);
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, materials.light);
+  // 고화질의 물 판: 가운데는 촘촘한 그물, 둘레는 큰 판 네 장(이음매에서는 너울이 0이라 틈이 없다)
+  const net = seaNet();
+  const swell = hiUniforms.uSwell.value;
+  let rough = false; // 너울이 이는 화면인지(고화질이고, 움직임 줄이기가 아님)
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return {
     mesh,
     setMode(mode) {
       mesh.material = materials[mode];
+      mesh.geometry = mode === 'high' ? net : geometry;
+      if (mode !== 'high') mesh.position.set(0, 0, 0);
+      rough = mode === 'high' && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches; // 움직임 줄이기에서는 예전처럼 잔잔하다
+      swell.z = rough ? 1 : 0;
+    },
+    // 그물을 카메라가 보는 쪽에 둔다. 한 칸씩 옮겨서 물결이 끌려오지 않는다
+    follow(camera) {
+      if (!rough) return;
+      swell.z = 1 - ramp(7, 16, camera.position.y); // 높은 데서 내려다보면 되풀이되는 물결이 벽지 무늬처럼 보인다
+      camera.getWorldDirection(ahead).setY(0).normalize().multiplyScalar(32).add(camera.position);
+      swell.x = mesh.position.x = Math.round(ahead.x / GRID.cell) * GRID.cell;
+      swell.y = mesh.position.z = Math.round(ahead.z / GRID.cell) * GRID.cell;
+    },
+    // 그 자리의 물 높이(m). 셰이더와 같은 식이다
+    heightAt(x, z) {
+      if (!swell.z) return 0;
+      const k = ramp(CALM[0], CALM[1], shoreDistAt(x, z)) * (1 - ramp(GRID.half - 18, GRID.half - 4, Math.max(Math.abs(x - swell.x), Math.abs(z - swell.y))));
+      return k ? swellHeight(x, z, shared.uTime.value) * k * swell.z : 0;
     },
     // boats: [{ x, z, ry, speed }]
     setBoats(list) {
@@ -422,7 +520,7 @@ export function createSea(shared) {
     // 물에 선 기둥과 바위(고화질에서 둘레에 흰 테와 퍼지는 고리): { A: [{ x, z, r }], ... }, 세계 좌표
     setRings(byIsland) {
       IDS.forEach((id, n) => {
-        const list = byIsland[id] ?? [];
+        const list = byIsland[id] ?? (id === 'B' ? byIsland.N : null) ?? []; // 새 땅은 목솜섬 자리에 선다
         for (let k = 0; k < RING_N; k++) {
           const q = list[k];
           hiUniforms.uRing.value[n * RING_N + k].set(q?.x ?? 0, q?.z ?? 0, q?.r ?? 0, q ? (q.w ?? 1) : 0);
@@ -431,6 +529,7 @@ export function createSea(shared) {
     },
     dispose() {
       geometry.dispose();
+      net.dispose();
       uniforms.uCoast.value.dispose();
       materials.high.dispose();
       materials.light.dispose();

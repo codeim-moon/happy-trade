@@ -1,7 +1,7 @@
 // 섬의 땅: 둥글게 말려 내려가는 풀밭, 그 아래 흙과 모래, 흙길과 밭. 색은 조각 셰이더에서 칠한다.
 import * as THREE from 'three';
 import { PAL, rngOf, pick, at, paint } from './kit.mjs';
-import { R, GROW, BEACH, SIDE, CENTER, LAND_LINK, SEAM, COAST, COASTS, landOf, rimPoint, shoreKind, shoreEdge, shoreReach, MASSIF, PASS, ROAD, clamp, lerp, sstep, outline, heightAt, dockAngle, dNorm, grassAmount, forward, mainDist, mainNorm, plainHeight, linkHeight, massifHeight, passCx, passHalf, passDist, passHeight, roadDist, roadNear } from './geo.mjs';
+import { LOT, BUILD_SCALE, R, GROW, BEACH, SIDE, CENTER, LAND_LINK, SEAM, COAST, COASTS, landOf, rimPoint, shoreKind, shoreEdge, shoreReach, MASSIF, PASS, ROAD, clamp, lerp, sstep, outline, heightAt, dockAngle, dNorm, grassAmount, forward, mainDist, mainNorm, plainHeight, linkHeight, massifHeight, passCx, passHalf, passDist, passHeight, roadDist, roadNear } from './geo.mjs';
 import { CLOUD_GLSL } from './look.mjs';
 import { rockGeo, shellGeo, starGeo, SHELLS, cliffParts, beachParts } from './shore.mjs';
 import { coastTexture, COAST_GAP_GLSL } from './sea.mjs';
@@ -9,7 +9,7 @@ import { coastTexture, COAST_GAP_GLSL } from './sea.mjs';
 const RINGS_FAR = [0, 0.18, 0.34, 0.5, 0.63, 0.72, 0.785, 0.82, 0.844, 0.864, 0.876, 0.9, 0.93, 0.96, 0.99, 1.02, 1.13, 1.42, 1.6];
 const RINGS_FULL = [0, 0.03, 0.1, 0.18, 0.26, 0.34, 0.42, 0.5, 0.57, 0.63, 0.68, 0.72, 0.755, 0.785, 0.805, 0.82, 0.832, 0.844, 0.855, 0.864, 0.871, 0.876, 0.885, 0.9, 0.915, 0.93, 0.945, 0.96, 0.975, 0.99, 1.0, 1.02, 1.06, 1.13, 1.25, 1.42, 1.6];
 const SEGS_FULL = 120;
-const NPATH = 22; // 섬의 흙길 18줄 + 트럭 타는 곳 가는 길 2줄(A·C) + 기차역 가는 길 2줄(A·B)
+const NPATH = 24; // 섬의 흙길 18줄 + 지은 마을의 샛길 2줄 + 트럭 타는 곳 가는 길 2줄 + 기차역 가는 길 2줄
 
 // 높이 h(x, z)가 정하는 매끈한 법선. 물에 잠긴 비탈은 위를 보게 해서 해가 안 드는 쪽 물가가 어둡게 비치지 않게 한다
 function slopeNormal(h, x, y, z) {
@@ -238,6 +238,10 @@ uniform vec4 uPath[${NPATH}];
 uniform float uPathEnd[${NPATH}];
 uniform vec3 uPlaza;
 uniform vec4 uPatch[2];
+#ifdef ISLE_LOTS
+uniform vec4 uLot[ISLE_LOTS]; // 새 땅의 빈 땅: 가운데 x, z와 돌린 각의 cos, sin
+uniform vec2 uLotHalf;
+#endif
 uniform vec3 uPatchCol, uGrass, uSoil, uSoilDark, uSand, uSandWet, uPathCol;
 uniform vec3 uGrass2; // 기후에 따라 얼룩져 섞이는 두 번째 땅빛(눈밭 사이 풀, 모래땅 사이 마른 풀)
 uniform vec3 uTune; // 섞는 양, 누런·푸른 얼룩의 세기, 풀잎 결의 세기
@@ -308,6 +312,26 @@ vec3 groundColor() {
   vec3 tilled = uPatchCol * (0.88 + 0.16 * n2) * (0.92 + 0.08 * sin(p.y * 6.5 + n1 * 2.0));
   g = mix(g, tilled, tilledK);
 
+  #ifdef ISLE_LOTS
+  // 새 땅의 빈 땅: 고르게 다진 밝은 흙. 가장자리는 풀이 들쭉날쭉 덮고, 안에도 풀이 조금 남는다
+  float lotD = 99.0;
+  for (int i = 0; i < ISLE_LOTS; i++) {
+    vec2 q = p - uLot[i].xy;
+    q = abs(vec2(q.x * uLot[i].z - q.y * uLot[i].w, q.y * uLot[i].z + q.x * uLot[i].w)) - uLotHalf;
+    lotD = min(lotD, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+  }
+  if (lotD < 1.0) {
+    float worn = gnoise(p * 0.55 + 60.0) * 0.7 + n2 * 0.3;
+    vec3 yard = mix(uPathCol, uSand, 0.42) * (0.92 + 0.1 * n2 + 0.05 * n1);
+    #ifdef ISLE_HIGH
+      yard *= 1.0 + 0.09 * smoothstep(0.72, 0.84, gnoise(p * 17.0 + 70.0)) - 0.06 * smoothstep(0.66, 0.8, gnoise(p * 9.0 + 31.0));
+    #endif
+    float yardK = 1.0 - smoothstep(-0.55, 0.1, lotD + (n1 - 0.5) * 0.9 + (n2 - 0.5) * 0.5);
+    yardK *= 1.0 - 0.75 * smoothstep(0.62, 0.78, worn);
+    g = mix(g, yard, yardK * 0.92);
+  }
+  #endif
+
   // 흙길과 광장
   float pdPlaza = length(p - uPlaza.xy) - uPlaza.z + 1.15;
   float pdSeg = 99.0;
@@ -315,6 +339,10 @@ vec3 groundColor() {
   float path;
   g = trackColor(g, p, pdPlaza, pdSeg, n1, n2, uPathCol, path);
   ground = mix(ground, ground * mix(vec3(0.9, 0.87, 0.82), vec3(0.955, 0.94, 0.905), uBeach), path * (1.0 - grass) * 0.8);
+  if (uBeach > 0.5 && p.y > 12.0) { // 서귤섬 앞 모래밭: 역과 다리로 가는 길은 다져진 흙길로 또렷하게
+    float onSand;
+    ground = mix(ground, trackColor(ground, p, 99.0, pdSeg, n1, n2, mix(uPathCol, uSand, 0.4), onSand), smoothstep(12.0, 15.0, p.y));
+  }
 
   vec3 c = mix(ground, g, grass);
   #ifdef ISLE_HIGH
@@ -391,7 +419,7 @@ export function makeTerrainMaterial(id, layout, shared, high, climate = 'mild') 
   const uniforms = {
     ...tonesOf(shared, id, high), // 빛깔은 setGroundClimate가 채운다
     uBeach: { value: id === 'D' ? 1 : 0 },
-    uRock: { value: c({ A: '#8A6E4E', B: '#7C6C59', C: '#6E6963', D: '#4C4F58' }[id]) },
+    uRock: { value: c({ A: '#8A6E4E', B: '#7C6C59', C: '#6E6963', D: '#4C4F58', N: '#8A7A60' }[id]) },
     uSide: { value: SIDE[id] },
     uDockTh: { value: dockAngle(id) > Math.PI ? dockAngle(id) - Math.PI * 2 : dockAngle(id) },
     uTime: shared.uTime,
@@ -404,6 +432,11 @@ export function makeTerrainMaterial(id, layout, shared, high, climate = 'mild') 
     uPatchCol: { value: c('#B58A3C') }, // 밀밭 바닥은 짚빛(위에서 보아도 금빛으로 읽히게)
     uCenter: { value: new THREE.Vector2() },
   };
+  const lots = id === 'N' ? layout.slots.length : 0;
+  if (lots) {
+    uniforms.uLot = { value: layout.slots.map((s) => new THREE.Vector4(s.x, s.z, Math.cos(s.ry), Math.sin(s.ry))) };
+    uniforms.uLotHalf = { value: new THREE.Vector2((LOT.w / 2) * BUILD_SCALE, (LOT.d / 2) * BUILD_SCALE) };
+  }
   material.userData.uniforms = uniforms;
   material.userData.high = high;
   setGroundClimate(material, id, climate);
@@ -413,10 +446,10 @@ export function makeTerrainMaterial(id, layout, shared, high, climate = 'mild') 
       .replace('#include <common>', `#include <common>\nattribute float aD, aK;\nvarying float vK;\nvarying vec2 vLp;\nvarying float vH;\nvarying float vD;${high ? `\n${GROUND_HIGH_VERT}` : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvLp = transformed.xz;\nvH = transformed.y;\nvD = aD;\nvK = aK;${high ? '\nvCloudT = cloudShade(transformed.xz + uCenter, uTime);' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${high ? `#define ISLE_HIGH\n${GROUND_HIGH_GLSL}` : GROUND_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${lots ? `#define ISLE_LOTS ${lots}\n` : ''}${high ? `#define ISLE_HIGH\n${GROUND_HIGH_GLSL}` : GROUND_GLSL}`)
       .replace('#include <color_fragment>', 'diffuseColor.rgb = groundColor();');
   };
-  material.customProgramCacheKey = () => `isle-ground-${high ? 'high' : 'light'}`;
+  material.customProgramCacheKey = () => `isle-ground-${high ? 'high' : 'light'}${lots ? '-lots' : ''}`;
   return material;
 }
 
@@ -428,9 +461,9 @@ export function buildDecor(id, layout, free, climate = 'mild') {
   const y = (x, z) => heightAt(id, x, z);
   const stones = climate === 'dry' ? ['#C9A77C', '#B8956A', '#D6B98E', '#A88762'] : PAL.stone;
   const cap = climate === 'cold' ? { top: '#EDF2F7' } : {};
-  // 산길의 흙길이나 기찻길에 걸리는 자리인가(섬 안 좌표). 산길 땅(|z| < SEAM)이 덮은 옛 물가도 뺀다: 바위가 비탈에 올라앉아 고갯길 카메라 앞을 막는다
+  // 트럭이 다니는 흙길이나 기찻길에 걸리는 자리인가(섬 안 좌표). 산길 땅(|z| < SEAM)이 덮은 옛 물가도 뺀다: 바위가 비탈에 올라앉아 고갯길 카메라 앞을 막는다
   const linked = LAND_LINK.includes(id);
-  const onRoad = (x, z, r) => (linked && (Math.abs(z + CENTER[id][1]) < SEAM || roadDist(x + CENTER[id][0], z + CENTER[id][1]) < PASS.road + 0.9 + r)) || (!!layout.rail && layout.rail.side * x > 3 && Math.abs(z - layout.rail.z) < 1.3 + r);
+  const onRoad = (x, z, r) => (linked && (Math.abs(z + CENTER[id][1]) < SEAM || roadDist(x + CENTER[id][0], z + CENTER[id][1]) < PASS.road + 0.9 + r)) || (!linked && !!layout.truck && layout.truck.side * z > 0 && Math.abs(x - layout.truck.x) < 1.7 + r) || (!!layout.rail && layout.rail.side * x > 3 && Math.abs(z - layout.rail.z) < 1.3 + r);
   // 물가 바위. blocks: 걸음을 막는 바위 [x, z, 둘레]
   const blocks = (solid.blocks = []);
   const rocks = id === 'D' ? 9 : 6;

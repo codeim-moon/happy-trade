@@ -40,6 +40,16 @@ const TOOLS = {
     flat(at(lite ? cyl(0.078, 0.012, 10) : drum(0.078, 0.078, 0.012, { seg: 14, bevel: 0.004 }), 0, 0.2, 0, { rx: Math.PI / 2 }), '#CFF0F4'),
     flat(at(ell(0.012, 0.035, 0.004, 5, 4), -0.03, 0.225, 0.008, { rz: 0.6 }), '#FFFFFF'),
   ],
+  // 망원경: 앞으로 갈수록 굵어지는 통 셋, 놋쇠 테, 앞뒤 유리
+  telescope: (lite) => {
+    const n = lite ? 7 : 14, tube = (r, r2, len, y, color) => p(at(drum(r2, r, len, { seg: n, bevel: 0.006 }), 0, y, 0), color, 0.12);
+    return [
+      tube(0.034, 0.036, 0.16, -0.06, C.navy), tube(0.044, 0.046, 0.17, 0.09, '#3F5B8C'), tube(0.056, 0.06, 0.17, 0.25, C.navy),
+      ...[[0.036, -0.14], [0.045, 0.015], [0.057, 0.17], [0.064, 0.33]].map(([r, y]) => p(at(torus(r, 0.01, n, lite ? 3 : 5), 0, y, 0, { rx: Math.PI / 2 }), '#D8A545', 0.08)),
+      flat(at(cyl(0.054, 0.012, n), 0, 0.337, 0), '#CFF0F4'), flat(at(cyl(0.026, 0.012, n), 0, -0.143, 0), '#2B3550'),
+      ...(lite ? [] : [0, 1, 2].map((i) => flat(at(orb(0.009, 5, 3), 0.055 * Math.sin(i * 2.1), 0.2 + i * 0.05, 0.055 * Math.cos(i * 2.1)), '#F7D36A'))),
+    ];
+  },
   notebook: (lite) => [
     p(at(cbox(0.25, 0.32, 0.05, 0.014), 0, 0.12, 0), C.blue, 0.1),
     p(at(cbox(0.23, 0.3, 0.036, 0.008), 0.012, 0.12, 0), C.cream, 0.04),
@@ -359,7 +369,7 @@ const JOBS = {
   cleaner: () => lift(TOOLS.broom(), 0.36, 0.42, { rz: -0.4 }),
   hairdresser: () => lift(TOOLS.scissors(), 0.14, 1.5, { rz: 0.3 }),
   festival: () => lift(TOOLS.mic(), 0.12, 1.7, { rz: -0.45 }),
-  forestguide: () => lift(TOOLS.magnifier(), 0.14, 1.5, { rz: -0.5 }),
+  scientist: () => lift(TOOLS.telescope(), 0.2, 1.15, { rz: -0.6 }),
   busdriver: () => {
     const l = [p(at(cbox(0.5, 0.24, 0.24, 0.05), 0, 0.2, 0), C.yellow, 0.12), p(at(cbox(0.46, 0.04, 0.21, 0.016), 0, 0.33, 0), '#F7D36A', 0.02)];
     for (const s of [1, -1]) {
@@ -369,7 +379,6 @@ const JOBS = {
     l.push(flat(at(cbox(0.012, 0.1, 0.19, 0.008), 0.251, 0.24, 0), '#BFE6F2'), p(at(cbox(0.03, 0.04, 0.22, 0.012), 0.25, 0.1, 0), '#8B939C', 0));
     return l;
   },
-  vet: () => lift(TOOLS.puppy(), 0.08, 1.45),
 };
 
 export const ITEM_NAMES = ['lunchbox', 'sneakers', 'blanket', 'boardgame', 'picturebook', 'helmet', 'soap', 'tshirt', 'campchair', 'flowerpot', 'bicycle', 'dogtoy'];

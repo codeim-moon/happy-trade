@@ -5,6 +5,14 @@ import { p, flat, mesh, bar } from './hands-kit.mjs';
 export * from './hands-farm.mjs';
 export * from './hands-lunch.mjs';
 export * from './hands-care.mjs';
+export * from './hands-dog.mjs';
+export * from './hands-fest.mjs';
+export * from './hands-ride.mjs';
+export * from './hands-sky.mjs';
+export * from './hands-bloom.mjs';
+export * from './hands-wood.mjs';
+export * from './hands-sea.mjs';
+export * from './hands-doll.mjs';
 
 // ── 네 지역으로 보낼 상자(그 밖의 특산물) ─────────────────────────────
 export function openCrate(color) {
@@ -17,6 +25,6 @@ export function openCrate(color) {
   return mesh(l);
 }
 // 다음에 할 곳을 알려 주는 빛나는 고리(카메라를 본다)
-export const ring = (r = 0.2) => mesh([flat(torus(r, r * 0.13, 34, 8), '#FFD75A'), flat(torus(r * 1.32, r * 0.05, 34, 6), '#FFF3C2')], MAT.glow);
+export const ring = (r = 0.2, thick = 0.13) => mesh([flat(torus(r, r * thick, 34, 8), '#FFD75A'), flat(torus(r * 1.32, r * thick * 0.4, 34, 6), '#FFF3C2')], MAT.glow);
 export const stool = () => mesh([p(at(drum(0.42, 0.42, 0.09, { bevel: 0.03, seg: 20 }), 0, 0.37, 0), PAL.wood[0], 0.1), ...[0.5, 2.6, 4.7].map((a) => p(bar([Math.cos(a) * 0.2, 0.34, Math.sin(a) * 0.2], [Math.cos(a) * 0.32, 0, Math.sin(a) * 0.32], 0.04), PAL.wood[1]))]);
 export const toy = () => MAT.toy;

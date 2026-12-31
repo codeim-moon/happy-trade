@@ -9,6 +9,8 @@
 <link rel="icon" href="./art/ui-heart.webp">
 <link rel="preload" href="./fonts/Jua-subset.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./comic.css">
+<link rel="stylesheet" href="./goal.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
 <body data-page="gate">
@@ -45,7 +47,7 @@
   </svg></h1>
   <p class="scene" aria-hidden="true"></p>
   <section id="gate-box" aria-live="polite"></section>
-  <p class="made">초등 4학년 사회 · 그림은 AI(나노 바나나 3)가 그렸어요</p>
+  <p class="made">초등 4학년 사회 · 그림은 AI가 그렸어요</p>
   <a class="staff" href="./teacher.html?demo=1">선생님 화면 미리 보기</a>
   <button class="gate-full" type="button" data-full><i class="ic-full"></i><span class="word">전체 화면</span></button>
 </main>
@@ -56,15 +58,37 @@
   <div id="hud" hidden></div>
   <div id="banner" role="status"></div>
   <div id="panel"></div>
+  <button id="more" type="button" aria-label="단추 더 보기" aria-expanded="false">⋯</button>
   <button id="leave" type="button" aria-label="처음 화면으로 나가기">⌂</button>
   <button id="full" type="button" data-full aria-label="전체 화면"><i class="ic-full"></i></button>
   <button id="stick" type="button" aria-label="조이스틱 켜기"><i class="ic-stick"></i></button>
+  <button id="sound" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M17 9l5 6M22 9l-5 6"/></svg></button>
   <div id="offline" role="alert" hidden>연결이 잠깐 끊겼어요. 다시 잇고 있어요.</div>
 </div>
 <!-- 세로로 든 핸드폰과 좁은 창에서 게임 아래 빈 곳에 나온다 -->
 <button id="turn" type="button" data-full><i class="ic-full"></i><b>전체 화면으로 크게 하기</b></button>
 <div id="toasts"></div>
 <noscript>이 게임은 자바스크립트를 켜야 할 수 있어요.</noscript>
+<div id="again" role="alert" hidden><p>아직 다 못 불러왔어요. 다시 불러올까요?</p><button type="button" onclick="location.reload()">다시 불러오기</button></div>
+<script>
+// 학교 와이파이가 끊겨 파일 하나가 안 실려도 멈춘 채로 있지 않게: 그림은 한 번 더 부르고, 프로그램이면 처음부터 다시 부른다
+window.__again = () => { // 두 번까지는 저절로 다시 불러온다(받은 파일은 남아 있어 갈수록 잘 된다). 인터넷이 끊겼으면 바로 단추를 보인다
+  const show = () => { document.getElementById('again').hidden = false; };
+  let past = [];
+  try { past = JSON.parse(sessionStorage.getItem('again') ?? '[]').filter((t) => Date.now() - t < 60000); sessionStorage.setItem('again', JSON.stringify([...past, Date.now()])); } catch { return show(); }
+  if (past.length >= 2) return show();
+  setTimeout(() => fetch(location.href, { cache: 'no-store' }).then(() => location.reload(), show), 400);
+};
+addEventListener('error', (e) => {
+  const el = e.target;
+  if (el.tagName === 'SCRIPT' || el.tagName === 'LINK') window.__again();
+  if (el.tagName !== 'IMG' || el.dataset.again) return;
+  el.dataset.again = '1';
+  const src = el.src;
+  setTimeout(() => { if (el.src === src) el.src = src + '?again'; }, 1200);
+}, true);
+setTimeout(() => { if (document.body.dataset.page === 'gate' && !document.getElementById('gate-box').children.length) window.__again(); }, 15000);
+</script>
 <script type="module" src="./app.mjs"></script>
 </body>
 </html>

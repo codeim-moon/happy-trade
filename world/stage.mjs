@@ -2,11 +2,12 @@
 // 모든 장면은 화면을 누르면 끝 모습으로 바로 건너뛴다.
 import * as THREE from 'three';
 import { PAL, rngOf, paint, at, cone, merge } from './kit.mjs';
-import { IDS, CENTER, DECK, heightAt, seaRoute, mooring, layoutOf } from './geo.mjs';
+import { CENTER, DECK, heightAt, seaRoute, mooring, layoutOf } from './geo.mjs';
 import { applySkin, shadows, lodify, setDetail } from './isle.mjs';
 import { findRings, RING_N } from './sea.mjs';
 import { FLUTTER, FLUTTER_N } from './look.mjs';
 import { createTrip } from './trip.mjs';
+import { festLamp, lampLine, HOOKS, LAMP_NAMES } from './models/hands-fest.mjs';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 const outBack = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
@@ -81,7 +82,7 @@ function makeGulls(count) {
         }
         transformed = (uPose[gl_InstanceID] * vec4(transformed, 1.0)).xyz;`);
   };
-  material.customProgramCacheKey = () => 'gull';
+  material.customProgramCacheKey = () => `gull-${count}`; // 마릿수가 셰이더 글에 들어간다. 이름이 같으면 두 무리가 앞의 것을 함께 써서 새가 빠진다
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.frustumCulled = false;
   mesh.userData.time = time;
@@ -91,6 +92,7 @@ function makeGulls(count) {
 
 export function createStage(W) {
   const { M, scene, pool } = W;
+  const IDS = W.ids;
   const groups = new Set();
   const rand = rngOf(4242);
 
@@ -244,7 +246,7 @@ export function createStage(W) {
   // 물건을 싣고 오가는 배가 다니는 길: 산길과 기찻길이 없는 바다로만 다닌다
   const roamRoutes = [
     ['A', 'D'],
-    ['D', 'C', 'B'],
+    ['B', 'C'],
   ];
   // 배가 열렸을 때만 섬마다 매어 둔 배와 오가는 배가 보인다(상태가 없으면 첫 화면이라 보인다)
   function syncBoats() {
@@ -253,13 +255,13 @@ export function createStage(W) {
     if (open === tradeShown) return;
     tradeShown = open;
     for (const boat of [...boats]) if (boat.kind === 'moored' || boat.kind === 'roam') removeBoat(boat);
-    trip.sync(open); // 트럭과 기차도 함께 나타난다
+    trip.sync(open && IDS.length > 1); // 트럭과 기차도 함께 나타난다
     if (!open) return;
     for (const id of IDS) {
       if (W.heroBoat()?.home === id) continue;
       moor(makeBoat(id, 'moored'), id, 0);
     }
-    roamRoutes.forEach((stops, i) => {
+    if (IDS.length > 1) roamRoutes.forEach((stops, i) => {
       const boat = makeBoat(stops[0], 'roam', 'crate');
       const pts = [];
       stops.forEach((id, k) => {
@@ -276,6 +278,15 @@ export function createStage(W) {
       boat.t = i * 0.45;
     });
   }
+  // 너울을 타는 배: 앞뒤와 양옆의 물 높이를 재어 뜨는 높이와 기울기를 정한다. k: 너울이 이는 정도(잔잔한 곳은 0)
+  function afloat(x, z, ry, long = 1.7, wide = 0.8) {
+    const at = (a, s) => W.sea.heightAt(x + Math.sin(ry) * a + Math.cos(ry) * s, z + Math.cos(ry) * a - Math.sin(ry) * s);
+    const [bow, stern, left, right] = [at(long, 0), at(-long, 0), at(0, wide), at(0, -wide)];
+    const [tip, lean] = [((bow - stern) / 2) * 0.8, ((left - right) / 2) * 0.55]; // 기울어서 뱃머리와 왼쪽이 올라가는 높이
+    const y = Math.max(at(0, 0), bow - tip, stern + tip, left - lean, right + lean); // 가운데와 네 귀퉁이 어디서도 물이 바닥을 뚫고 올라오지 않게
+    const k = Math.min(1, (Math.abs(bow) + Math.abs(stern) + Math.abs(y)) * 8);
+    return { y: y + 0.16 * k, pitch: -Math.atan2(bow - stern, long * 2) * 0.8, roll: Math.atan2(left - right, wide * 2) * 0.55, k };
+  }
   function updateBoats(dt, time) {
     const list = [];
     for (const boat of boats) {
@@ -284,15 +295,18 @@ export function createStage(W) {
         along(boat, boat.curve, boat.t, 1);
         boat.speed = 0.55;
       }
-      const bob = Math.sin(time * 1.3 + boat.phase) * 0.06;
-      boat.obj.position.set(boat.x, WATER + bob, boat.z);
+      const ride = afloat(boat.x, boat.z, boat.ry);
+      boat.swell = ride.y;
+      const own = 1 - ride.k * 0.7; // 너울을 타면 제 박자로 까딱이는 것은 줄인다
+      const bob = Math.sin(time * 1.3 + boat.phase) * 0.06 * own;
+      boat.obj.position.set(boat.x, WATER + bob + ride.y, boat.z);
       // 멀리 있는 배는 거친 모양으로
       const far = Math.hypot(boat.x - W.camera.position.x, boat.z - W.camera.position.z) > (boat.far ? 36 : 42);
       if (far !== boat.far) {
         boat.far = far;
         setDetail(boat.obj, far);
       }
-      boat.obj.rotation.set(Math.sin(time * 1.1 + boat.phase) * 0.035, boat.ry, Math.sin(time * 0.9 + boat.phase * 2) * 0.05);
+      boat.obj.rotation.set(Math.sin(time * 1.1 + boat.phase) * 0.035 * own + ride.pitch, boat.ry, Math.sin(time * 0.9 + boat.phase * 2) * 0.05 * own + ride.roll);
       if (boat.obj.visible) list.push(boat);
     }
     list.sort((a, b) => b.speed - a.speed);
@@ -315,6 +329,38 @@ export function createStage(W) {
   scene.add(wings);
   const flyers = [];
   for (let i = 0; i < BIRDS; i++) flyers.push({ bird: true, a: rand() * 6.28, r: 26 + rand() * 30, h: 10 + rand() * 7, w: (0.1 + rand() * 0.08) * (i % 2 ? 1 : -1), size: 0.95 + rand() * 0.4, cx: (rand() - 0.5) * 50, cz: (rand() - 0.5) * 40, phase: rand() * 6 });
+  // 새 떼(고화질): 가는 길이 확 트일 때 길옆에서 한꺼번에 날아올라 무리를 지어 멀어진다
+  const FLOCK = 16;
+  let flock = null; // { mesh, t, x, y, z, yaw, birds }
+  function startle(x, y, z, yaw) {
+    if (W.mode() !== 'high' || W.reduced) return;
+    if (!flock) {
+      flock = { mesh: makeGulls(FLOCK), birds: Array.from({ length: FLOCK }, (_, i) => ({ wait: rand() * 0.9, from: [(rand() - 0.5) * 9, (rand() - 0.5) * 6], slot: [((i % 5) - 2) * 2.1 + (rand() - 0.5) * 1.4, (rand() - 0.5) * 2.4, -Math.floor(i / 5) * 2 + (rand() - 0.5) * 1.6], phase: rand() * 6, size: 1.15 + rand() * 0.35 })) };
+      flock.birds.forEach((b, i) => flock.mesh.geometry.attributes.aPhase.setX(i, b.phase));
+      scene.add(flock.mesh);
+    }
+    Object.assign(flock, { t: 0, x, y, z, yaw });
+  }
+  function updateFlock(dt, time) {
+    if (!flock) return;
+    const on = flock.t < 10 && W.mode() === 'high';
+    flock.mesh.visible = on;
+    if (!on) return;
+    flock.t += dt;
+    flock.mesh.userData.time.value = time;
+    const [fx, fz] = [Math.sin(flock.yaw), Math.cos(flock.yaw)];
+    flock.birds.forEach((b, i) => {
+      const t = Math.max(0, flock.t - b.wait);
+      const join = smooth(clamp01(t / 3)); // 흩어져 있다가 무리로 모인다
+      const go = 3 * t - 2 * (1 - Math.exp(-t * 1.2)); // 처음에는 위로, 점점 앞으로
+      const side = b.from[0] + (b.slot[0] - b.from[0]) * join + Math.sin(time * 1.1 + b.phase) * 0.5;
+      const long = b.from[1] + (b.slot[2] - b.from[1]) * join + go;
+      const up = 12 * (1 - Math.exp(-t * 0.6)) + b.slot[1] * join + Math.sin(time * 1.7 + b.phase * 2) * 0.25;
+      eul.set(-0.55 * Math.exp(-t * 0.6), flock.yaw + Math.sin(time * 1.1 + b.phase) * 0.12, Math.sin(time * 1.1 + b.phase) * 0.18, 'YXZ');
+      mat4.compose(vec.set(flock.x + fx * long + fz * side, flock.y + up, flock.z + fz * long - fx * side), quat.setFromEuler(eul), scl.setScalar(b.size * smooth(clamp01(t * 4)) * (1 - smooth(clamp01((flock.t - 8.4) / 1.6)))));
+      flock.mesh.userData.poses[i].copy(mat4);
+    });
+  }
   // 나비는 작게, 풀 위로 낮게(흰색은 갈매기와 헷갈려서 뺀다)
   const flyColors = [PAL.cloth.yellow, PAL.cloth.pink, PAL.cloth.sky];
   for (let i = 0; i < FLIES; i++) flyers.push({ bird: false, a: rand() * 6.28, r: 0.8 + rand() * 1.6, h: 0.1 + rand() * 0.6, w: (0.5 + rand() * 0.5) * (i % 2 ? 1 : -1), size: 0.09 + rand() * 0.04, ox: (rand() - 0.5) * 22, oz: (rand() - 0.5) * 20, phase: rand() * 6 });
@@ -461,10 +507,11 @@ export function createStage(W) {
   }
 
   // ── 이웃에 가기(트럭·기차·배): trip.mjs ──────────────────────────────────
-  const trip = createTrip(W, { boats, makeBoat, moor, along, dust, pool, rand });
+  const trip = createTrip(W, { boats, makeBoat, moor, along, dust, pool, rand, startle });
   W.heroBoat = trip.heroBoat;
+  // from이 null이면 먼바다에서 온다(마을 만들기의 여는 장면)
   async function sail(from, to, o) {
-    if (from === to || !W.isles[from] || !W.isles[to] || trip.active) return false;
+    if (from === to || (from && !W.isles[from]) || !W.isles[to] || trip.active) return false;
     return run('sail', (g) => trip.go(g, from, to, o));
   }
 
@@ -586,13 +633,34 @@ export function createStage(W) {
       });
       r.hop = 0;
     },
-    // 고마움 동전이 섬으로 날아간다
-    async coins(g, { island, n = 3, from }) {
+    // 바라던 것이 생긴 주민들이 폴짝 뛰고 하트가 뜬다(마을 만들기)
+    async glad(g, { residents = [] }) {
+      const list = residents.map(residentOf).filter(({ r }) => r);
+      if (!list.length) return;
+      const mid = list.reduce((v, { isle, r }) => v.add(isle.target('resident', r.index).anchor), new THREE.Vector3()).divideScalar(list.length); // 기뻐하는 주민이 한눈에 보이게
+      focus(g, mid.clone().add(new THREE.Vector3(0, 6.5, 12.5)), mid.clone().add(new THREE.Vector3(0, -0.8, 0)), 50);
+      await Promise.all(list.map(async ({ isle, r }, i) => {
+        await g.wait(i * 0.18);
+        const head = isle.target('resident', r.index).anchor;
+        r.cheerUntil = W.now() + 1.7;
+        r.happy = 1;
+        r.person?.play?.('cheer');
+        const heart = effect(g, 'heart', head.clone(), 0.01);
+        await g.tween(1.5, (t) => {
+          heart.position.y = head.y + 0.2 + 0.7 * smooth(t);
+          heart.scale.setScalar(Math.max(0.01, 1.4 * outBack(clamp01(t * 3)) * (1 - smooth(clamp01((t - 0.75) * 4)))));
+          r.hop = Math.abs(Math.sin(t * Math.PI * 3)) * 0.42 * (1 - t * 0.5);
+        });
+        r.hop = 0;
+      }));
+    },
+    // 동전이 섬으로 날아간다
+    async coins(g, { island, n = 3, from, to }) {
       const isle = W.isles[island];
       if (!isle) return;
       const src = (from && W.anchorOf(from)) || lastHappy || W.heroWorld().add(new THREE.Vector3(0, 2, 0));
       const p = isle.layout.plaza;
-      const dst = worldOf(island, p.x, p.z, 1.6);
+      const dst = (to && W.anchorOf(to)?.clone()) || worldOf(island, p.x, p.z, 1.6);
       const far = src.distanceTo(dst);
       const count = Math.max(1, Math.min(8, n));
       const jobs = [];
@@ -621,15 +689,29 @@ export function createStage(W) {
       await Promise.all(jobs);
     },
     // 뚝딱뚝딱, 먼지 뒤에 건물이 나타난다
-    async build(g, { island, what = 'factory' }) {
+    // lot: 새 땅의 몇 번째 빈 땅인지(마을 만들기). 그 칸의 앞쪽에서 본다
+    // 첫 건물을 손으로 지을 때: 두드릴 때마다 비치는 건물이 한 층씩 올라온다. hit 0은 바닥만 남기기
+    async hammer(g, { island = 'N', lot, hit = 0 }) {
+      const slot = W.isles[island]?.slots[lot];
+      const obj = slot?.ghost;
+      if (!obj) return;
+      const at = worldOf(island, slot.x, slot.z);
+      const K = W.isles[island].buildScale;
+      const [from, to] = [obj.scale.y, K * [0.1, 0.4, 0.7, 1][hit]];
+      if (hit) for (const side of [-1.6, 0, 1.6]) { dust(at.x + side, at.y + 0.3, at.z + 1.2, 4); sparks(at.x + side, at.y + 0.6 + 2.4 * (to / K), at.z, 3, '#fff1b8', 1.2); }
+      await g.tween(hit ? 0.35 : 0.25, (t) => { obj.scale.y = from + (to - from) * (hit ? outBack(t) : t); });
+      obj.scale.y = to;
+    },
+    async build(g, { island, what = 'factory', lot = null }) {
       const isle = W.isles[island];
       if (!isle) return;
       const kind = what === 'lab' ? 'lab' : 'factory';
       // 지은 결과가 먼저 와서 건물은 이미 서 있다. 방금 지은 그 건물이 솟는 모습을 보여 준다
-      const mine = isle.slots.filter((s) => s.what === kind);
+      const mine = lot === null ? isle.slots.filter((s) => s.what === kind) : [isle.slots[lot]];
       const slot = mine.filter((s) => s.obj).at(-1) ?? mine[0];
       if (!slot) return;
       const obj = slot.obj ?? isle.buildSlot(slot.index);
+      if (!obj) return;
       isle.least = isle.least ?? { factory: 0, lab: 0 };
       isle.least[kind] = isle.slots.filter((s) => s.what === kind && s.obj).length;
       isle.leastUntil = W.now() + 8;
@@ -637,7 +719,7 @@ export function createStage(W) {
       const K = isle.buildScale; // 건물 크기 배율. 다 지은 뒤에도 이 크기로 남는다
       obj.visible = false;
       slot.mark.visible = true;
-      if (W.hero.island === island) focus(g, at.clone().add(new THREE.Vector3(0, 7.8, 13.6)), at.clone().add(new THREE.Vector3(0, 2.4, 0)), 48);
+      if (W.hero.island === island) focus(g, at.clone().add(lot === null ? new THREE.Vector3(0, 7.8, 13.6) : new THREE.Vector3(Math.sin(slot.ry * 0.8) * 20.5, 9.6, Math.cos(slot.ry * 0.8) * 20.5)), at.clone().add(new THREE.Vector3(0, lot === null ? 2.4 : 3.4, 0)), lot === null ? 48 : 50); // 새 땅에서는 미리 보기와 같은 거리: 가까우면 납작한 핸드폰 화면에서 지붕이 잘린다
       let beat = -1;
       await g.tween(1.5, (t) => {
         const b = Math.floor(t * 9);
@@ -664,7 +746,156 @@ export function createStage(W) {
       await g.wait(0.7);
     },
     // 땅이 잠깐 흔들리고 먼지가 난다. 다친 사람은 없다.
-    async quake(g, { island }) {
+    // 촌장 취임식: 새 땅의 주민이 광장에 둥글게 모인다. home을 주면 제자리로 돌아간다
+    // who(번호들)와 host를 주면 그 주민들만 host 곁으로 뛰어온다(카메라는 촌장을 그대로 따른다)
+    async gather(g, { island = 'N', home = false, who = null, host = null }) {
+      const isle = W.isles[island];
+      if (!isle) return;
+      const c = isle.layout.plaza;
+      const folk = who ? who.map((i) => isle.residents[i]) : isle.residents;
+      const n = folk.length;
+      const by = host === null ? null : isle.residents[host].spot;
+      // 촌장을 둥글게 둘러선 자리들. 저마다 가까운 쪽으로 가야 서로 가로지르지 않는다
+      const seats = by ? folk.map((_, i) => {
+        const a = Math.atan2(W.hero.x - by.x, W.hero.z - by.z) + [1, -1, 1.75, -1.75, 2.5, -2.5][i % 6];
+        const [x, z] = isle.nav.nearest(by.x + Math.sin(a) * 1.9, by.z + Math.cos(a) * 1.9, 8) ?? [by.x, by.z];
+        return { x, z, ry: Math.atan2(W.hero.x - x, W.hero.z - z) };
+      }) : folk.map((_, i) => ((i - (n - 1) / 2) * 2.7) / n).map((a) => {
+        const [x, z] = [c.x + Math.sin(a) * 3.7, c.z - Math.cos(a) * 3.1];
+        return { x, z, ry: Math.atan2(c.x - x, c.z + 1.4 - z) };
+      });
+      const side = (p) => Math.atan2(p.x - c.x, Math.max(0.1, c.z + 6 - p.z)); // 왼쪽부터 오른쪽으로
+      const order = by ? folk : [...folk].sort((a, b) => side(a.spot) - side(b.spot));
+      const walk = order.map((r, i) => ({ r, to: home ? isle.layout.residents[r.index] : { ...r.spot, ...seats[i] } }));
+      if (!home && !by) {
+        const at = worldOf(island, c.x, c.z, 0);
+        focus(g, at.clone().add(new THREE.Vector3(0, 5.4, 10.5)), at.clone().add(new THREE.Vector3(0, 0.9, -1.2)), 48);
+      }
+      const all = walk.map(({ r, to }, i) => new Promise((done) => {
+        const arrive = () => { r.run = null; r.spot = to; done(); };
+        if (!r.person || W.reduced) return arrive();
+        const path = isle.nav.path([r.spot.x, r.spot.z], [to.x, to.z]) ?? [];
+        if (!path.length || Math.hypot(path.at(-1)[0] - to.x, path.at(-1)[1] - to.z) > 0.05) path.push([to.x, to.z]);
+        const far = path.reduce((sum, p, k) => sum + Math.hypot(p[0] - (k ? path[k - 1][0] : r.spot.x), p[1] - (k ? path[k - 1][1] : r.spot.z)), 0);
+        // 저마다 다른 때에 알아채고, 멀리 있으면 더 빨리 뛴다. 돌아갈 때는 걷는다
+        const wait = home ? i * 0.09 : 0.15 + ((r.index * 5) % n) * 0.11;
+        r.run = { path, to, wait, top: home ? 2.6 : Math.min(5.4, Math.max(3.2, far / 2)), done: () => {
+          arrive();
+          if (!home) r.person.play?.(r.index % 3 ? 'wave' : 'cheer');
+        } };
+      }));
+      if (home) return g.wait(0.7); // 흩어지는 뒷모습을 잠깐 보고, 나머지는 걷는 채로 다음으로 넘어간다
+      await Promise.race([Promise.all(all), g.wait(5)]);
+      for (const { r, to } of walk) if (r.run) { r.run = null; r.spot = to; r.person?.group.position.setX(to.x).setZ(to.z); }
+      W.shadowsDirty();
+      await g.wait(0.7); // 손 흔드는 것을 보고 말을 시작한다
+    },
+    // 네 지역의 잔치: 광장에 축제 등 줄 셋을 세우고 주민이 모인다. lit(약속)이 풀리면 등이 하나씩 켜지고, until이 풀릴 때까지 꽃가루가 날린다
+    async feast(g, o) { // 해 질 녘에 연다. 중간에 그만두어도 낮으로 돌려놓는다
+      W.dusk(1);
+      try {
+        await SCENES.party(g, o);
+      } finally {
+        W.dusk(0);
+      }
+    },
+    async party(g, { island, happy = [], lit, until, gap = 0.3, onReady, onLamp, onGlad }) {
+      const isle = W.isles[island];
+      if (!isle) return;
+      const c = isle.layout.plaza;
+      W.placeHero(island, c.x, c.z + 1.4);
+      const lamps = [];
+      for (const [x, z, ry] of [[-4.6, -2.6, 0.55], [0, -4.5, 0], [4.6, -2.6, -0.55]]) {
+        const row = new THREE.Group();
+        row.add(lampLine());
+        HOOKS.forEach(([hx, hy, hz], i) => {
+          const lamp = festLamp(LAMP_NAMES[i % LAMP_NAMES.length]);
+          lamp.position.set(hx, hy, hz);
+          row.add(lamp);
+          lamps.push(lamp);
+        });
+        row.scale.setScalar(1.62);
+        row.position.copy(worldOf(island, c.x + x, c.z + z));
+        row.rotation.y = ry;
+        applySkin(row, W.skins[W.mode()]);
+        shadows(row, true, false);
+        g.add(row);
+      }
+      W.shadowsDirty();
+      await SCENES.gather(g, { island });
+      const at = worldOf(island, c.x, c.z);
+      const k = innerHeight <= 430 ? 0.7 : 1; // 납작한 폰은 옆이 넓으니 더 가까이
+      const look = () => focus(g, at.clone().add(new THREE.Vector3(0, 4.6 * k, 11 * k)), at.clone().add(new THREE.Vector3(0, 1.75, -1.6)), 47);
+      look();
+      onReady?.();
+      await lit;
+      for (const [i, lamp] of lamps.entries()) {
+        await g.wait(gap * (i < 6 ? 1 : 0.4)); // 첫 줄은 하나씩, 나머지는 따라서 주르륵
+        lamp.userData.light(true);
+        onLamp?.(i % 6);
+        const p = lamp.getWorldPosition(new THREE.Vector3());
+        sparks(p.x, p.y - 0.5, p.z, 5, '#ffe08a', 1.2);
+      }
+      W.placeHero(island, c.x, c.z + 1.4, 0); // 사진에 뒤통수만 나오지 않게 우리를 보고 돌아선다
+      W.hero.person.play?.('cheer');
+      SCENES.glad(g, { residents: happy }).then(() => onGlad?.());
+      look(); // 기뻐하기 장면이 카메라를 옮기지 않게
+      let done = false;
+      until.then(() => (done = true));
+      const colors = ['#ffd76a', '#ffb3c7', '#bfe6ff', '#ffffff', '#9fe0a8'];
+      for (let i = 0; !done; i++) {
+        if (!W.reduced) sparks(at.x + (rand() - 0.5) * 13, at.y + 4 + rand() * 2, at.z - 2 + (rand() - 0.5) * 7, 4, colors[i % colors.length], 2.2);
+        await g.wait(0.16);
+      }
+      for (const r of isle.residents) { // 다음에 이 마을을 다시 걸을 때를 위해 제자리로
+        r.spot = isle.layout.residents[r.index];
+        r.hop = 0;
+        r.person?.group.position.set(r.spot.x, heightAt(island, r.spot.x, r.spot.z), r.spot.z);
+      }
+      W.shadowsDirty();
+    },
+    // 밤사이에 난 지진이라 달밤으로 바꾸고 흔든 뒤 아침으로 돌려놓는다(중간에 그만두어도)
+    async tremor(g, o) {
+      W.dusk(1, 'night');
+      try {
+        await SCENES.sway(g, o);
+      } finally {
+        W.dusk(0);
+      }
+    },
+    async quake(g, o) {
+      W.dusk(1, 'night');
+      try {
+        await SCENES.crack(g, o);
+      } finally {
+        W.dusk(0);
+      }
+    },
+    // 가볍게 흔들리기만 한다: 부서진 곳은 다른 지역이다
+    async sway(g, { island }) {
+      const isle = W.isles[island];
+      if (!isle) return;
+      const home = isle.group.position.clone();
+      const amp = W.reduced ? 0.01 : 0.1;
+      const spots = [...isle.residents.map((r) => r.spot), isle.layout.plaza];
+      let beat = -1;
+      for (const r of isle.residents) r.person?.play?.('sad');
+      await g.tween(2.4, (t) => {
+        const k = Math.sin(t * Math.PI) * amp;
+        const b = Math.floor(t * 12);
+        if (b !== beat) { // 땅에서 흙먼지가 여기저기 인다. 멀리서 보는 카메라라 흔들림만으로는 지진인 줄 모른다
+          beat = b;
+          for (const p of [spots[b % spots.length], spots[(b * 5 + 3) % spots.length]]) dust(CENTER[island][0] + p.x + (rand() - 0.5) * 3, heightAt(island, p.x, p.z) + 0.3, CENTER[island][1] + p.z + (rand() - 0.5) * 3, 7, '#e6d6b8', W.mode() === 'high' ? 1.2 : 2);
+        }
+        isle.group.position.set(home.x + Math.sin(t * 70) * k, home.y, home.z + Math.cos(t * 61) * k);
+        W.rig.shake = W.reduced ? 0 : 0.2 * Math.sin(t * Math.PI);
+      });
+      isle.group.position.copy(home);
+      W.rig.shake = 0;
+      await g.wait(0.6);
+      for (const r of isle.residents) r.person?.play?.('idle');
+    },
+    async crack(g, { island }) {
       const isle = W.isles[island];
       if (!isle) return;
       const lay = isle.layout;
@@ -858,6 +1089,7 @@ export function createStage(W) {
       updateBoats(dt, time);
       trip.look(dt); // 탈것이 자리를 잡은 뒤에 카메라를 맞춘다
       if (W.mode() === 'high' || W.view() === 'title') updateFlyers(dt, time);
+      updateFlock(dt, time);
       wings.visible = gulls.visible = W.mode() === 'high' || W.view() === 'title';
       updateSmoke(dt);
       updateMotes(time);
@@ -868,6 +1100,7 @@ export function createStage(W) {
     sail,
     trip,
     boats,
+    parkedTrucks: trip.parkedTrucks,
     syncBoats,
     play(name, opts = {}) {
       const body = SCENES[name];
@@ -895,6 +1128,8 @@ export function createStage(W) {
       wings.material.dispose();
       gulls.geometry.dispose();
       gulls.material.dispose();
+      flock?.mesh.geometry.dispose();
+      flock?.mesh.material.dispose();
       moteGeo.dispose();
       motes.material.dispose();
     },

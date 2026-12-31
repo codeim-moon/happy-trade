@@ -2,7 +2,7 @@
 // 마을 풀밭이 끝나는 줄에는 울타리를 치고 드나들 틈을 비운다. 산길 쪽은 틈을 덤불과 바위로 막아 왜 더 못 가는지 보이게 하고, 절벽 끝에도 울타리를 친다.
 // 자리는 세계 좌표이고, 주사위를 따로 굴려서 마을 안 나무·덤불·꽃의 자리는 바뀌지 않는다.
 import { rngOf } from './kit.mjs';
-import { CENTER, SEAM, R, OPEN_FROM, LAND_LINK, clamp, mainDist, inlandAt, shoreKind, shoreReach, dNorm, outline, massifS, passDist, roadDist } from './geo.mjs';
+import { CENTER, LAND, SEAM, R, OPEN_FROM, LAND_LINK, clamp, mainDist, inlandAt, shoreKind, shoreReach, dNorm, outline, massifS, passDist, roadDist } from './geo.mjs';
 import { walkShore } from './shore.mjs';
 
 const AREA = {
@@ -10,9 +10,10 @@ const AREA = {
   C: { box: [-95, -36, -99, -SEAM - 0.4], seed: 3202, trees: 17, bushes: 24, rocks: 11, flowers: 6, grass: 110, tufts: 300 },
   B: { box: [34, 105, 14, 88], seed: 3404, trees: 10, bushes: 20, rocks: 9, flowers: 10, grass: 100, tufts: 380 },
   D: { box: [34, 102, -95, -20], seed: 3505, trees: 10, bushes: 18, rocks: 9, flowers: 9, grass: 100, tufts: 340 },
+  N: { box: [24, 99, 12, 91], seed: 3606, trees: 22, bushes: 24, rocks: 10, flowers: 11, grass: 120, tufts: 380 },
   pass: { box: [-97, -35, -SEAM + 0.4, SEAM - 0.4], seed: 3303, trees: 34, bushes: 34, rocks: 17, flowers: 14, grass: 260, tufts: 640 },
 };
-const villageOf = (x, z) => (x < 0 ? (z > 0 ? 'A' : 'C') : z > 0 ? 'B' : 'D');
+const villageOf = (x, z) => LAND ?? (x < 0 ? (z > 0 ? 'A' : 'C') : z > 0 ? 'B' : 'D');
 const local = (id, x, z) => [x - CENTER[id][0], z - CENTER[id][1]];
 // 가까운 마을의 옛 테두리를 재는 값(0.82까지 걷고, 1이 옛 물가)
 export const rimAt = (x, z) => dNorm(villageOf(x, z), ...local(villageOf(x, z), x, z));

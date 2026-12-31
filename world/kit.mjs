@@ -134,9 +134,12 @@ export function paint(geometry, color, { shade = 0.16, jitter = 0.025, seed = 1,
     c.copy(base);
     if (upper) c.lerp(upper, h);
     // 같은 자리의 꼭짓점은 같은 값을 쓴다(모서리가 갈라져 보이지 않게)
-    const key = `${pos.getX(i).toFixed(2)},${pos.getY(i).toFixed(2)},${pos.getZ(i).toFixed(2)}`;
-    let j = seen.get(key);
-    if (j === undefined) seen.set(key, (j = (rand() - 0.5) * 2 * jitter));
+    let j = 0;
+    if (jitter) { // 1cm까지 같은 자리를 수 하나로(글자로 만들면 느린 기기에서 섬 짓는 시간의 10%를 여기서 쓴다)
+      const key = ((Math.round(pos.getX(i) * 100) + 32768) * 65536 + Math.round(pos.getY(i) * 100) + 32768) * 65536 + Math.round(pos.getZ(i) * 100);
+      j = seen.get(key);
+      if (j === undefined) seen.set(key, (j = (rand() - 0.5) * 2 * jitter));
+    }
     const facing = nor ? nor.getY(i) * 0.05 : 0;
     const k = 1 - shade / 2 + shade * h + j + facing;
     out[i * 3] = c.r * k;

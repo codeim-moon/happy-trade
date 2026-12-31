@@ -1021,7 +1021,7 @@ const HEAD = {
     // 매듭 아래로 늘어진 자락: 뾰족한 세모가 아니라 끝이 둥근 납작한 잎 모양
     x.head.push(soft(H.blob(0, -0.2 * H.ky, -0.34 * H.kz, [0.1 * k, 0.1 * k, 0.022 * k], { rx: -0.26, w: 6, h: 4 }), darker(color, 0.88), 0.1));
   },
-  // 챙 넓은 모자(밀짚모자, 숲 해설사 모자)
+  // 챙 넓은 모자(밀짚모자)
   brim(x, { color = C.straw, band = C.red, wide = 1, tall = 1, dent = false, lean = 0.1, feather = null } = {}) {
     const { H } = x, k = H.k;
     const y = 0.19 * H.ky + H.cy;
@@ -1089,13 +1089,13 @@ const HEAD = {
     // 뒤에서 조이는 고리
     x.head.push(soft(H.put(cbox(0.09 * k, 0.062 * k, 0.03 * k, 0.01 * k), Math.PI, 0.37, { lift: 0.05 * k }), C.white, 0.05));
   },
-  glasses(x, { color = '#3A2E2A' } = {}) {
+  glasses(x, { color = '#3A2E2A', arm = 0.3 } = {}) { // arm: 다리 길이. 옆머리가 안 덮는 머리에서는 0
     const { H } = x, k = H.k;
     for (const s of [1, -1]) {
       // 눈이 납작해졌으므로 안경도 얼굴에 가깝게 붙인다
       x.head.push(flat(H.put(torus(0.082 * k, 0.016 * k, 16, 4), s * FACE.eyeYaw, FACE.eyePitch, { lift: 0.02 * k }), color));
-      const temple = new THREE.BoxGeometry(0.014 * k, 0.014 * k, 0.3 * k);
-      x.head.push(flat(H.put(temple, s * 1.12, FACE.eyePitch + 0.02, { spin: s * 1.42, lift: 0.018 * k }), color));
+      const temple = new THREE.BoxGeometry(0.014 * k, 0.014 * k, arm * k);
+      if (arm) x.head.push(flat(H.put(temple, s * 1.12, FACE.eyePitch + 0.02, { spin: s * 1.42, lift: 0.018 * k }), color));
     }
     const bridge = new THREE.CylinderGeometry(0.01 * k, 0.01 * k, 0.11 * k, 4);
     bridge.rotateZ(Math.PI / 2);
@@ -1318,7 +1318,7 @@ const WEAR = {
     t.push(soft(onTorso(F, orb(0.026 * k, 5, 3), Math.PI, waist + 0.012, 0.052, rAt), darker(color, 0.7), 0.05));
     for (let i = 0; i < 2; i++) t.push(soft(onTorso(F, orb(0.017 * k, 5, 3), Math.PI, lerp(waist + 0.07, F.neck - 0.06, i * 0.75 + 0.1), 0.026, rAt), collar ?? C.white, 0.04));
   },
-  // 가운(의사, 수의사): 무릎 가까이 내려오는 긴 옷, 깃, 주머니, 단추
+  // 가운(의사, 과학자): 무릎 가까이 내려오는 긴 옷, 깃, 주머니, 단추
   coat(x, { color = C.white, inner = C.sky, long = 0.2, button = C.grey } = {}) {
     const { F } = x, t = x.torso, k = F.k, deep = darker(color, 0.9);
     const low = F.hip + 0.02;
@@ -1540,9 +1540,8 @@ const SPEC = {
   cleaner: { frame: 'adult', face: { cheek: 0.11, jaw: 0.03, eye: 0.74, nose: 1.05, rosy: 0.4, mouth: 0.95 }, skin: '#F6CDA0', hair: '#543B2E', lash: true, eye: 0.92, shirt: '#C0B1A3', head: [['tied', { rows: 5 }], ['tail', { tie: '#3D6C7B', side: -1, len: 1.25 }]], wear: [['pants', { color: C.khaki }], ['apron', { color: '#4F81A0' }]], arms: { sleeve: 'short', color: '#C0B1A3', hand: '#3F8E9A' }, legs: { kind: 'long', color: C.khaki, shoe: 'boot', shoeColor: '#3F8E9A', sole: '#2F6F79' }, tool: { name: 'broom', side: 'R', x: -0.9, z: 0.14 } },
   hairdresser: { frame: 'adult', face: { wide: 1.0, cheek: 0.09, jaw: 0.04, eye: 0.78, nose: 1.15, mouth: 1.15, brow: 1.35, browLen: 1.1 }, skin: '#F6CDA4', hair: '#583422', eye: 0.92, shirt: '#D5C7B8', head: [['swoop', { streak: '#7A4E36' }]], wear: [['pants', { color: C.dark }], ['apron', { color: '#49443E', long: 0.12 }]], arms: { sleeve: 'short', color: '#D5C7B8' }, legs: { kind: 'long', color: C.dark, shoeColor: '#8E7F70', sole: C.cream }, tool: { name: 'scissors', side: 'R', x: -1.35, z: 0.25 } },
   festival: { frame: 'adult', face: { cheek: 0.11, jaw: 0.02, eye: 0.82, eyeGap: 0.01, nose: 0.95, mouth: 1.2, brow: 0.9 }, skin: '#F6C99E', hair: '#7A4429', lash: true, eye: 0.92, shirt: C.white, head: [['bob', { long: 1.05 }]], wear: [['pants', { color: '#4E8585' }], ['jacket', { color: '#CE6A63', inner: C.white, button: '#E8A95C' }], ['bowtie', { color: '#C8402F' }]], arms: { sleeve: 'long', color: '#CE6A63', cuff: '#598D8D' }, legs: { kind: 'long', color: '#4E8585', shoe: 'flat', shoeColor: C.dark, sole: '#23242B' }, tool: { name: 'mic', side: 'R', x: -1.55, z: -0.25 } },
-  forestguide: { frame: 'adult', face: { cheek: 0.1, jaw: 0.03, eye: 0.76, nose: 1.05, brow: 1.1 }, skin: '#EFBB8D', hair: '#3A2312', eye: 0.92, shirt: '#A28B65', head: [['under'], ['brim', { color: '#636B49', band: '#3A4230', wide: 0.86, tall: 0.92, dent: true }]], wear: [['pants', { color: '#7A6A48', belt: C.brownDeep }], ['vest', { color: '#585C3E', gap: 0.7 }]], arms: { sleeve: 'roll', color: '#A28B65' }, legs: { kind: 'long', color: '#7A6A48', shoe: 'boot', shoeColor: C.brown, sole: C.brownDeep }, tool: { name: 'magnifier', side: 'R', x: -1.25, z: 0.05 } },
   busdriver: { frame: 'adult', face: { cheek: 0.11, jaw: 0.02, eye: 0.8, eyeGap: 0.01, nose: 0.95, mouth: 1.1, brow: 0.9 }, skin: '#F1BF95', hair: '#4B2C1B', lash: true, eye: 0.92, shirt: '#667C9E', head: [['bob', { long: 0.95 }], ['peaked', { color: '#2F3A52', badge: '#B9BDC4' }]], wear: [['pants', { color: C.navyDeep }], ['tie', { color: '#2A344A' }]], arms: { sleeve: 'short', color: '#667C9E' }, legs: { kind: 'long', color: C.navyDeep, shoe: 'flat', shoeColor: '#23242B', sole: '#17181C' } },
-  vet: { frame: 'adult', face: { wide: 1.0, cheek: 0.1, jaw: 0.04, eye: 0.76, nose: 1.15, mouth: 1.0, brow: 1.25, browLen: 1.1 }, skin: '#F6D0AB', hair: '#5A3B2B', eye: 0.92, shirt: C.white, head: [['short', { quiff: 0.5 }], ['goatee', { color: '#CFC6BD' }]], wear: [['pants', { color: '#5E9396' }], ['coat', { color: '#75A8AB', inner: C.white, long: 0.12, button: C.white }]], arms: { sleeve: 'long', color: C.white }, legs: { kind: 'long', color: '#5E9396', shoeColor: C.white, sole: C.cream }, tool: { name: 'puppy', side: 'L', x: -1.2, z: -0.5 } },
+  scientist: { frame: 'adult', face: { wide: 0.98, cheek: 0.1, jaw: 0.02, eye: 0.78, nose: 1.0, mouth: 1.1, brow: 1.05 }, skin: '#F6CBA3', hair: '#6A4A3A', lash: true, eye: 0.92, shirt: '#E8B84A', head: [['tied', { rows: 4 }], ['glasses', { color: '#35507A', arm: 0 }]], wear: [['pants', { color: '#4A5470' }], ['coat', { color: C.white, inner: '#E8B84A', button: '#8FA3B5' }]], arms: { sleeve: 'long', color: C.white, cuff: '#DDE3E8' }, legs: { kind: 'long', color: '#4A5470', shoeColor: '#C9744F', sole: C.cream }, tool: { name: 'telescope', side: 'R', x: -1.45, z: 0.4 } },
 };
 export const PERSON_TYPES = Object.keys(SPEC);
 
@@ -1550,8 +1549,10 @@ const sets = new Map();
 const faceSets = new Map();
 const Q1 = new THREE.Quaternion(), E1 = new THREE.Euler();
 const trisOf = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
-function getSet(type) {
-  if (sets.has(type)) return sets.get(type);
+// trip: 다른 마을에서 온 손님의 색. 그 색 가방과 목수건을 더해 우리 주민과 구별한다
+function getSet(type, trip = '') {
+  const key = type + trip;
+  if (sets.has(key)) return sets.get(key);
   const spec = SPEC[type];
   const F = makeFrame(spec.frame);
   const face = spec.face ?? {};
@@ -1559,7 +1560,7 @@ function getSet(type) {
   const x = { F, H, spec, hair: spec.hair, skin: spec.skin, head: [], torso: [] };
   x.face = face;
   x.head.push(...skull(F, H, spec.skin, face));
-  for (const [name, opts] of spec.head ?? []) HEAD[name](x, opts ?? {});
+  for (const [name, opts] of spec.head ?? []) HEAD[name](x, trip && opts?.color ? { ...opts, color: trip } : opts ?? {}); // 두건과 모자도 손님의 섬 색으로
   // 몸통(속옷 색) + 옷
   const base = new THREE.LatheGeometry(F.curve.getPoints(10), 12);
   base.scale(1, 1, F.flat);
@@ -1569,7 +1570,7 @@ function getSet(type) {
     for (let i = 0; i < bp.count; i++) if (bp.getY(i) < F.hip + 0.02) bc.setXYZ(i, under.r, under.g, under.b);
   }
   x.torso.push(base);
-  for (const [name, opts] of spec.wear ?? []) WEAR[name](x, opts ?? {});
+  for (const [name, opts] of [...(spec.wear ?? []), ...(trip ? [['neckerchief', { color: trip }], ['pack', { color: trip }]] : [])]) WEAR[name](x, opts ?? {});
   const rest = { R: { x: 0, z: 0.15 }, L: { x: 0, z: 0.15 }, ...(spec.rest ?? {}) };
   const armParts = () => armGeo(F, { ...spec.arms, skin: spec.skin });
   const arm = { R: armParts(), L: armParts() };
@@ -1601,7 +1602,7 @@ function getSet(type) {
   // 이름표 높이: 모자까지
   set.head.computeBoundingBox();
   set.height = F.neck + set.head.boundingBox.max.y;
-  sets.set(type, set);
+  sets.set(key, set);
   return set;
 }
 
@@ -1614,8 +1615,8 @@ export function personParts(type) {
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ONE_SHOT = { wave: 1.9, cheer: 1.7 };
 
-export function createPerson({ type = 'boy', island = 'A', look = 'high' } = {}) {
-  const set = getSet(SPEC[type] ? type : 'boy');
+export function createPerson({ type = 'boy', island = 'A', look = 'high', trip } = {}) {
+  const set = getSet(SPEC[type] ? type : 'boy', trip);
   const F = set.F;
   const light = look === 'light';
   const mat = light ? MAT.plain : MAT.toy;

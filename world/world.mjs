@@ -2,7 +2,7 @@
 // 화면 느낌의 숫자는 look.mjs의 LOOK, 카메라 숫자는 아래 CAM 한곳에 있다.
 import * as THREE from 'three';
 import { MAT, PAL, merge, paint, at, ball, capsule, cone, torus, rbox, rngOf, lathe } from './kit.mjs';
-import { COASTS, IDS, CENTER, R, GROW, heightAt, groundY, BUILD_SCALE, LAND_LINK, RAIL_LINK, ROCKS } from './geo.mjs';
+import { COASTS, IDS as ALL, setLand, setTown, CENTER, R, GROW, heightAt, groundY, BUILD_SCALE, LAND_LINK, RAIL_LINKS, ROCKS } from './geo.mjs';
 import { createPass, massifPoints } from './mountain.mjs';
 import { createLook, LOOK } from './look.mjs';
 import { createSea } from './sea.mjs';
@@ -22,7 +22,7 @@ const CAM = {
 };
 const WALK = 4.6; // 걷는 빠르기(1초에 몇 m)
 const VIEWS = ['player', 'map', 'island', 'title'];
-const BUBBLE = { talk: 'bubble-talk', need: 'bubble-need', heart: 'heart', sad: 'cloud' };
+const BUBBLE = { talk: 'bubble-talk', need: 'bubble-need', heart: 'heart', sad: 'cloud', learn: 'wish-learn', health: 'wish-health', joy: 'wish-joy', work: 'wish-work', ease: 'wish-ease', lunch: 'wish-lunch', ranch: 'wish-ranch', clinic: 'wish-clinic', orchard: 'wish-orchard', garden: 'wish-garden', weave: 'wish-weave', starlab: 'wish-starlab', pool: 'wish-pool', bike: 'wish-bike', camp: 'wish-camp', hall: 'wish-hall', plaza: 'wish-plaza', library: 'wish-library', dogpark: 'wish-dogpark', wood: 'wish-wood', bus: 'wish-bus' };
 // 머리 꼭대기에서 말풍선 원점까지의 틈. 꼬리가 있는 말풍선은 꼬리 끝이 머리에 닿을 듯이 붙이고, 하트와 구름은 조금 띄운다.
 const BUBBLE_GAP = { talk: 0.05, need: 0.05, heart: 0.36, sad: 0.14 };
 // 말풍선 크기: 가까우면 조금 작게, 멀면 크게 해서 화면에서 비슷한 크기로 보이게 한다.
@@ -32,8 +32,12 @@ const popIn = (k) => 1 + 2.70158 * (k - 1) ** 3 + 1.70158 * (k - 1) ** 2;
 const rad = (deg) => (deg * Math.PI) / 180;
 const smooth = (t) => t * t * (3 - 2 * t);
 
+// land: 'N'이면 네 지역 대신 1차시 '마을 만들기'의 이름 없는 새 땅 하나만 짓는다(빈 땅 여섯 칸은 setLots, 지은 뒤의 장면은 play('raise')).
+// town: 1차시에 지은 마을({ 지역: lots }). 그 지역에 지은 그대로 선다(geo.mjs의 setTown).
+// onIsle(지역): 섬 하나를 다 지을 때마다. 느린 기기에서는 섬 넷을 짓는 데 20초가 넘어 그동안 어디까지 왔는지 보여 준다.
 // climates: 섬마다의 기후({ A: 'cold', … }). 처음부터 알려 주면 그 모습으로 짓는다. 나중에 setState로 들어온 기후가 다르면 그 섬만 다시 심는다.
-export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = 'girl', climates = null, buildScale = null } = {}) {
+export function createWorld(canvas, { look = 'auto', onReady, onIsle, hero: heroKind = 'girl', climates = null, buildScale = null, land = null, town = null } = {}) {
+  const IDS = land ? [land] : ALL;
   if (!canvas || typeof canvas.getContext !== 'function') throw Object.assign(new Error('3D 화면을 그릴 곳(canvas)이 없어요.'), { code: 'no-canvas' });
   const L = createLook(canvas, look); // WebGL을 못 켜면 여기서 알기 쉬운 오류가 난다
   const { scene, camera, shared } = L;
@@ -58,9 +62,9 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   let inputOn = true;
   let time = 0;
   let game = null;
-  let home = 'A';
+  let home = land ?? 'A';
   let viewMode = 'title';
-  let viewIsland = 'A';
+  let viewIsland = land ?? 'A';
   let bubbles = {};
   let targetId = null;
   const queue = [];
@@ -96,7 +100,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   let shadowKey = '';
 
   const W = {
-    scene, camera, effects, rig, isles, reduced, emit,
+    scene, camera, effects, rig, isles, reduced, emit, ids: IDS,
     mode: () => L.mode,
     view: () => viewMode,
     game: () => game,
@@ -122,18 +126,43 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     heroWorld: () => heroWorld(new THREE.Vector3()),
     anchorOf: (id) => (isles[id] ? isles[id].target('island').anchor : targetOf(id)?.anchor?.clone() ?? null),
     shadowsDirty: () => L.staleShadow(),
+    // 이야기 장면(잔치의 해 질 녘, 지진의 달밤)이 빛을 잡는 동안에는 시계가 손대지 않는다. 0으로 돌려놓으면 시계의 때로 돌아간다
+    dusk: (t, when) => {
+      clock.held = t > 0;
+      clock.drawn = -1;
+      L.dusk(t, when);
+      shared.uGlow.value = LIT;
+    },
   };
+
+  // ── 시계 하나 ── 하루의 때(0 아침 … 1 해 질 녘) 하나에서 해 · 하늘빛 · 안개 · 창문 불을 함께 계산한다. 고화질만(가벼운 화면은 늘 아침)
+  const LIT = shared.uGlow.value; // 불이 다 켜진 밝기. 낮에는 이것의 0.75배
+  const clock = { at: 0, to: 0, held: false, drawn: -1, mode: '' };
+  const eveOf = (at) => 0.6 * Math.max(0, (at - 0.25) / 0.75) ** 1.5; // 해 질 녘 빛을 얼마나 섞나: 낮 동안은 0, 하루를 마칠 때 0.6
+  const lampOf = (at) => { const k = Math.min(1, Math.max(0, (at - 0.45) / 0.45)); return 0.75 + 0.25 * k * k * (3 - 2 * k); }; // 창문 불: 해가 기울면 켜진다
+  function runClock(dt) {
+    if (clock.held) return;
+    const gap = clock.to - clock.at;
+    clock.at += Math.sign(gap) * Math.min(Math.abs(gap), dt * (reduced ? 9 : gap < 0 ? 0.6 : 0.12)); // 해는 천천히 기울고(다 기우는 데 8초쯤) 아침은 빨리 온다
+    const at = L.mode === 'high' ? clock.at : 0;
+    if (Math.abs(at - clock.drawn) < 0.004 && clock.mode === L.mode) return;
+    [clock.drawn, clock.mode] = [at, L.mode];
+    L.dusk(eveOf(at));
+    shared.uGlow.value = LIT * lampOf(at);
+  }
 
   // ── 준비 ─────────────────────────────────────────────────────────────
   let clouds = null;
   let islets = null;
   let pass = null; // 지평들(A)과 대관골(C)을 잇는 산길
-  let track = null; // 지평들(A)과 목솜섬(B)을 잇는 바다 위 철길
+  const links = []; // 바다 위로 두 지역을 잇는 것: 철길 두 줄(A–B, C–D)과 다리(B–D)
   const rocks = []; // 바다의 볼거리: 바위굴, 등대, 갈매기 바위
-  // 지진이 난 지역에 이어진 산길과 철길은 막힌다(고치면 함께 풀린다)
+  // 지진이 난 지역에 이어진 산길과 철길, 다리는 막힌다(고치면 함께 풀린다)
   function syncPass() {
-    if (track?.setBroken(RAIL_LINK.find((id) => isles[id]?.broken) ?? null)) {
-      applySkin(track.group, skins[L.mode]);
+    const quake = IDS.find((id) => isles[id]?.broken) ?? null;
+    for (const link of links) {
+      if (!link.setBroken(quake)) continue; // 그 지역과 이어지지 않은 길은 그대로다
+      applySkin(link.group, skins[L.mode]);
       L.staleShadow();
     }
     if (!pass) return;
@@ -142,30 +171,38 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       L.staleShadow();
     }
   }
-  function build() {
+  async function build() {
+    setLand(land);
+    setTown(town);
     skins = makeSkins(shared);
     const materials = { puff: makePuffMaterial(shared), wheat: makeSwayMaterial(shared, 0.1), tuft: makeSwayMaterial(shared, 0.22) };
     sea = createSea(shared);
     sea.setMode(L.mode);
     scene.add(sea.mesh);
-    pass = createPass(shared, L.mode);
-    applySkin(pass.group, skins[L.mode]);
-    scene.add(pass.group);
-    track = M.buildTrack?.({}) ?? null;
-    if (track) scene.add(track.group);
+    if (!land) {
+      pass = createPass(shared, L.mode);
+      applySkin(pass.group, skins[L.mode]);
+      scene.add(pass.group);
+      links.push(...[...RAIL_LINKS.map((_, line) => M.buildTrack?.({ line })), M.buildBridge?.()].filter(Boolean));
+    }
+    for (const link of links) scene.add(link.group);
     for (const rock of ROCKS) {
-      const obj = M[{ tunnel: 'buildTunnelRock', light: 'buildLighthouse', gull: 'buildGullRock' }[rock.id]]?.({ puff: materials.puff });
+      const obj = M[{ light: 'buildLighthouse', gull: 'buildGullRock' }[rock.id] ?? 'buildTunnelRock']?.({ id: rock.id, puff: materials.puff });
       if (!obj) continue;
       obj.position.set(rock.x, 0, rock.z);
       scene.add(obj);
       rocks.push(obj);
     }
     skinSea();
+    for (const obj of [...links.map((link) => link.group), ...rocks]) obj.traverse((node) => (node.userData.reach = 40)); // 바다 건너에 있을 때는 거친 모양으로
     const ctx = { M, shared, skins, materials, mode: () => L.mode, icon: (id) => game?.islands?.[id]?.product?.icon, climate: (id) => game?.islands?.[id]?.climate ?? climates?.[id] ?? 'mild', buildScale: buildScale ?? BUILD_SCALE, onBroken: () => syncPass() };
     for (const id of IDS) {
       const isle = (isles[id] = buildIsland(id, ctx));
       isle.setMode(L.mode);
       scene.add(isle.group);
+      onIsle?.(id);
+      await new Promise((ok) => setTimeout(ok, 20)); // 화면이 한 번 그려질 틈
+      if (disposed) return;
     }
     clouds = buildClouds(makePuffMaterial(shared, { fog: false })); // 구름은 고화질에서만(안개에 묻히지 않는 재질)
     clouds.visible = L.mode === 'high';
@@ -197,9 +234,9 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     setView(viewMode, { island: viewIsland }, true);
   }
 
-  // 철길과 바위섬에 지금 화면(고화질·가벼운)의 재질을 입힌다
+  // 철길과 다리, 바위섬에 지금 화면(고화질·가벼운)의 재질을 입힌다
   function skinSea() {
-    for (const obj of track ? [track.group, ...rocks] : rocks) {
+    for (const obj of [...links.map((link) => link.group), ...rocks]) {
       applySkin(obj, skins[L.mode]);
       shadows(obj, true, true);
       // 바위섬의 솜송이 나무(sights.mjs)는 고화질에서만. 송이는 그림자를 만들지 않는다(shade가 만든다)
@@ -386,14 +423,14 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       node.castShadow = on && node.userData.cast;
     });
   }
-  function dress(group) {
-    applySkin(group, skins.person[L.mode]);
+  function dress(group, table = skins.person) {
+    applySkin(group, table[L.mode]);
     castPerson(group, L.mode === 'high');
   }
 
   function buildHero() {
     const person = M.createPerson({ type: `hero-${heroKind === 'boy' ? 'boy' : 'girl'}`, island: home, look: 'high' });
-    dress(person.group);
+    dress(person.group, skins.hero);
     scene.add(person.group);
     return { person, island: home, x: 0, z: 0, ry: Math.PI, path: null, goal: null, done: null, onBoat: null };
   }
@@ -472,7 +509,10 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   const stick = { x: 0, z: 0 }; // 화면의 조이스틱. 길이 1이면 보통 걸음, 조금만 밀면 천천히
   function updateHero(dt) {
     const person = hero.person;
-    if (hero.onBoat) return void stage.trip.seat(dt); // 트럭·기차·배에 앉아 있다
+    if (hero.onBoat) {
+      for (const foot of shared.uFoot.value) foot.z = 0;
+      return void stage.trip.seat(dt); // 트럭·기차·배에 앉아 있다
+    }
     const isle = isles[hero.island];
     const nav = isle.nav;
     if (navDirty) {
@@ -523,6 +563,11 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     heroWorld(person.group.position);
     person.face(hero.ry);
     person.update(dt, { speed: speed * 1.05 });
+    const [now, late] = shared.uFoot.value; // 풀이 눕는 자리. 늦게 따라오는 자리 덕분에 지나온 풀은 천천히 일어선다
+    const at = person.group.position;
+    now.set(at.x, at.z, 1);
+    if (Math.hypot(late.x - at.x, late.y - at.z) > 6) late.copy(now);
+    late.lerp(now, 1 - Math.exp(-dt * 2.2));
   }
 
   // ── 대상(주민, 건물, 살필 곳) ──────────────────────────────────────────
@@ -534,6 +579,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       const index = Number(a?.slice(1)) - 1;
       return isle?.residents[index] ? { kind, isle, arg: index, id } : null;
     }
+    if (kind === 'lot' || kind === 'town') return isles[a] ? { kind, isle: isles[a], arg: Number(b), id } : null;
     if (kind === 'spot') return isles[a] ? { kind, isle: isles[a], arg: b ?? 'road', id } : null;
     return isles[a] ? { kind, isle: isles[a], arg: null, id } : null;
   }
@@ -554,11 +600,16 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
         { id: `resident:${r.key}`, x: r.spot.x, y: y + top + 0.25, z: r.spot.z, r: 0.8, first: true },
       ];
     });
+    for (const r of isle.guests ?? []) {
+      const y = heightAt(id, r.spot.x, r.spot.z);
+      list.push({ id: r.target, x: r.spot.x, y: y + 1.0, z: r.spot.z, r: 0.95, first: true }, { id: r.target, x: r.spot.x, y: y + (r.person?.height ?? 2) + 0.25, z: r.spot.z, r: 0.8, first: true });
+    }
     const add = (tid, r, like = tid) => {
       const c = targetOf(like)?.centre;
       if (c) list.push({ id: tid, x: c.x - CENTER[id][0], y: c.y, z: c.z - CENTER[id][1], r });
     };
-    if (isle.broken) {
+    if (land) isle.slots.forEach((slot, i) => add(`lot:${id}:${i}`, 4.4));
+    else if (isle.broken) {
       add(`spot:${id}:dock`, 2.6, `dock:${id}`);
       add(`spot:${id}:workshop`, 3.2, `workshop:${id}`);
       const c = isle.layout.crack;
@@ -567,10 +618,11 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       add(`dock:${id}`, 2.6);
       add(`workshop:${id}`, 3.2);
     }
+    if (!land) for (const slot of isle.slots) if (slot.town) add(`town:${id}:${slot.lot}`, 3.2);
     add(`board:${id}`, 1.25);
     add(`plot:${id}`, 2.9);
-    if (isle.layout.truck) add(`truck:${id}`, 2.3); // 산길이 이어진 곳에만 있는 트럭 타는 곳
-    if (isle.layout.rail) add(`station:${id}`, 2.8); // 철길이 이어진 곳에만 있는 기차역
+    if (isle.layout.truck) add(`truck:${id}`, 2.3); // 새 땅('N')에는 트럭 타는 곳과 기차역이 없다
+    if (isle.layout.rail) add(`station:${id}`, 2.8);
     return list;
   }
   function pickTarget() {
@@ -626,11 +678,55 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     return best;
   }
 
-  // ── 주민 ─────────────────────────────────────────────────────────────
+  // ── 주민과 찾아온 이웃 손님 ──────────────────────────────────────────────
+  // 손님은 타는 곳 옆에 서서 기다리는 이웃 지역 사람이다. 주민과 같은 꼴(spot, person, bubble)이라 옷 입히기, 말풍선, 몸짓을 함께 쓴다.
+  const people = (isle) => (isle.guests?.length ? isle.residents.concat(isle.guests) : isle.residents);
+  // 타는 곳에서 조금 떨어진 빈자리. 길동무 두리(1.25m 곁)와 겹치지 않게 2.3m부터 찾는다
+  function guestSpot(isle, t, taken) {
+    const [sx, sz] = t.stand;
+    const a = Math.atan2(t.look[0] - sx, t.look[1] - sz);
+    for (const far of [2.3, 3, 3.7]) for (const turn of [-1.45, 1.45, -2.3, 2.3, 3.14, -0.8, 0.8]) {
+      const x = sx + Math.sin(a + turn) * far;
+      const z = sz + Math.cos(a + turn) * far;
+      if (isle.nav.walkable(x, z) && taken.every((p) => Math.hypot(p[0] - x, p[1] - z) > 1.15)) return [x, z];
+    }
+    return isle.nav.nearest(sx + 1.6, sz + 1.6, 8) ?? [sx + 1.6, sz];
+  }
+  // list: [{ from: 'B', target: 'station:A', type: 'girl', done: false }]. done이면 사 간 손님(하트), 아니면 기다리는 손님(느낌표)
+  function setGuests(list) {
+    const old = new Map();
+    for (const id of IDS) {
+      for (const r of isles[id].guests ?? []) old.set(r.target + r.key, r);
+      isles[id].guests = [];
+    }
+    for (const gst of list ?? []) {
+      const party = gst.target.startsWith('feast:') && isles[gst.target.slice(6)]; // 잔치에 온 이웃은 광장 양옆에 선다
+      const c = party ? party.layout.plaza : null;
+      const t = party ? { isle: party, stand: [c.x, c.z + 1.4] } : targetOf(gst.target);
+      if (!t?.stand) continue;
+      const isle = t.isle;
+      const key = `guest:${gst.from}`;
+      let r = old.get(gst.target + key);
+      if (r?.type === gst.type) old.delete(gst.target + key);
+      else {
+        const [x, z] = party ? [[c.x - 3.9, c.z + 0.5], [c.x + 3.8, c.z + 0.4], [c.x - 5, c.z + 2.1]][gst.place] : guestSpot(isle, t, isle.guests.map((o) => [o.spot.x, o.spot.z]));
+        r = { key, index: 8 + isle.guests.length, home: gst.from, target: gst.target, spot: { x, z, ry: Math.atan2(t.stand[0] - x, t.stand[1] - z) }, type: gst.type, person: null, bubble: null, bubbleKind: null, hop: 0 };
+      }
+      r.happy = gst.done ? 1 : 0;
+      r.mark = gst.mark ?? (gst.done ? 'heart' : 'need');
+      isle.guests.push(r);
+    }
+    for (const r of old.values()) {
+      const isle = isles[r.target.split(':')[1]];
+      if (r.person) isle.group.remove(r.person.group);
+      setBubble(isle, r, null);
+    }
+    for (const id of near) syncNear(id);
+  }
   function ensurePerson(isle, r) {
     if (r.person && r.person.group.userData.madeAs === r.type) return;
     if (r.person) isle.group.remove(r.person.group);
-    r.person = M.createPerson({ type: r.type, island: isle.id, look: 'high' });
+    r.person = M.createPerson({ type: r.type, island: r.home ?? isle.id, look: 'high', trip: r.home && PAL.island[r.home] });
     r.person.group.userData.madeAs = r.type;
     r.person.group.position.set(r.spot.x, heightAt(isle.id, r.spot.x, r.spot.z), r.spot.z);
     r.person.face(r.spot.ry, true);
@@ -657,11 +753,11 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   function syncNear(id) {
     const isle = isles[id];
     if (!isle || !near.has(id)) return;
-    for (const r of isle.residents) {
+    for (const r of people(isle)) {
       ensurePerson(isle, r);
       if (!r.person.group.parent) isle.group.add(r.person.group);
       r.person.setMood?.(r.happy ? 'happy' : isle.broken ? 'sad' : 'calm');
-      setBubble(isle, r, bubbles[r.key] ?? null);
+      setBubble(isle, r, r.mark ?? bubbles[r.key] ?? null);
     }
   }
   function refreshNear() {
@@ -676,7 +772,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
         syncNear(id);
       } else if (near.has(id)) {
         near.delete(id);
-        for (const r of isle.residents) {
+        for (const r of people(isle)) {
           if (r.person) isle.group.remove(r.person.group);
           setBubble(isle, r, null);
         }
@@ -687,16 +783,51 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     farDirty = true;
     L.staleShadow();
   }
+  // 주민이 제 발로 간다(취임식에 모이고 흩어질 때): 잠깐 돌아보고, 천천히 출발해 빨라졌다가, 다 와서 늦추며 멈춘다.
+  // run: { path 지날 자리들, to 설 자리, top 가장 빠를 때(m/s), wait 돌아보는 시간, done 닿았을 때 }. 돌려주는 값: 지금 빠르기
+  function runOn(r, dt) {
+    const q = r.run;
+    if ((q.wait -= dt) > 0) {
+      r.spot = { ...r.spot, ry: Math.atan2(q.to.x - r.spot.x, q.to.z - r.spot.z) };
+      return 0;
+    }
+    let { x, z } = r.spot;
+    const next = (i) => (i ? q.path[i - 1] : [x, z]);
+    const rest = q.path.reduce((sum, p, i) => sum + Math.hypot(p[0] - next(i)[0], p[1] - next(i)[1]), 0);
+    q.v = Math.min(q.top, (q.v ?? 0) + dt * 6, Math.sqrt(9 * rest) + 0.2);
+    let ry = r.spot.ry;
+    for (let left = q.v * dt; left > 0 && q.path.length; ) {
+      const [dx, dz] = [q.path[0][0] - x, q.path[0][1] - z];
+      const d = Math.hypot(dx, dz);
+      if (d > 0.02) ry = Math.atan2(dx, dz);
+      const k = d > left ? left / d : 1;
+      [x, z] = [x + dx * k, z + dz * k];
+      left -= d;
+      if (k === 1) q.path.shift();
+    }
+    r.spot = q.path.length ? { ...r.spot, x, z, ry } : q.to;
+    r.person.group.position.x = r.spot.x;
+    r.person.group.position.z = r.spot.z;
+    L.staleShadow();
+    if (q.path.length) return q.v;
+    r.run = null;
+    q.done?.();
+    return 0;
+  }
   function updateResidents(dt) {
     for (const id of near) {
       const isle = isles[id];
-      for (const r of isle.residents) {
+      for (const r of people(isle)) {
         const p = r.person;
         if (!p) continue;
+        // 카메라 코앞에 선 사람은 뒤통수로 화면을 가린다. 주인공은 6m쯤 떨어져 있다
+        const inWay = viewMode === 'player' && Math.hypot(camera.position.x - isle.group.position.x - r.spot.x, camera.position.z - isle.group.position.z - r.spot.z) < 4.6;
+        p.group.visible = !inWay;
+        const pace = r.run ? runOn(r, dt) : 0;
         const y = heightAt(id, r.spot.x, r.spot.z);
         p.group.position.y = y + (r.hop ?? 0);
         let yaw = r.spot.ry;
-        if (id === hero.island && !hero.onBoat && viewMode === 'player') {
+        if (!pace && id === hero.island && !hero.onBoat && viewMode === 'player') {
           const dx = hero.x - r.spot.x;
           const dz = hero.z - r.spot.z;
           const d = Math.hypot(dx, dz);
@@ -707,7 +838,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
           } else if (d > 7.5) r.greeted = false;
         }
         p.face(yaw);
-        p.update(dt, { speed: 0 });
+        p.update(dt, { speed: pace / WALK });
         if (r.bubble) {
           // 머리 꼭대기 바로 위에 붙인다(예전에는 머리 반 개만큼 떠서 뒤에 선 다른 주민의 것처럼 보였다)
           const head = p.height ?? (p.group.userData.anchor ?? 1.9) - 0.28;
@@ -718,7 +849,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
           const pop = reduced || age >= 0.32 ? 1 : popIn(Math.max(0, age) / 0.32); // 새로 뜰 때 톡 튀어나온다
           r.bubble.scale.setScalar(bubbleScale(dist) * pop);
           r.bubble.position.set(r.spot.x, top + (BUBBLE_GAP[r.bubbleKind] ?? 0.1) + (reduced ? 0 : Math.sin(time * 2.2 + r.index) * 0.035), r.spot.z);
-          r.bubble.visible = time >= (r.cheerUntil ?? 0); // 큰 하트가 뜨는 동안에는 작은 말풍선을 감춘다
+          r.bubble.visible = !inWay && time >= (r.cheerUntil ?? 0); // 큰 하트가 뜨는 동안에는 작은 말풍선을 감춘다
         }
       }
     }
@@ -757,11 +888,12 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       const land = game.islands[id];
       if (!land) continue;
       if (isle.setProduct(land.product?.icon)) L.staleShadow(); // 작업장에 놓인 물건은 그 섬의 물건을 따른다
-      if (isle.setClimate(land.climate ?? 'mild')) L.staleShadow(); // 기후가 바뀌면 땅빛과 나무를 다시 입힌다
+      if (isle.setClimate(land.climate ?? climates?.[id] ?? 'mild')) L.staleShadow(); // 기후가 바뀌면 땅빛과 나무를 다시 입힌다
       const least = time < (isle.leastUntil ?? 0) ? isle.least : null;
       const factories = Math.max(Math.min(2, land.factories | 0), least?.factory ?? 0);
       const labs = Math.max(Math.min(1, land.labs | 0), least?.lab ?? 0);
       for (const slot of isle.slots) {
+        if (!slot.what) continue; // 새 땅의 빈 땅은 setLots가 맡는다
         const on = slot.what === 'factory' ? slot.index < factories : labs > 0;
         if (on && !slot.obj) {
           isle.buildSlot(slot.index);
@@ -789,7 +921,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   // ── 화살표와 고리 ──────────────────────────────────────────────────────
   function updateMarks(dt) {
     const t = targetId ? targetOf(targetId) : null;
-    const show = !!t && !hero.onBoat && (viewMode === 'player' || viewMode === 'island');
+    const show = !!t && !hero.onBoat && !hands?.on && (viewMode === 'player' || viewMode === 'island');
     marks.arrow.visible = show;
     marks.ring.visible = show && viewMode === 'player';
     if (show) {
@@ -891,14 +1023,20 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       rig.boatK += ((hero.onBoat ? 1 : 0) - rig.boatK) * 0.06;
       const k = smooth(Math.min(1, Math.max(0, rig.boatK)));
       const f = rig.follow;
-      out.pos.set(f.x, f.y + CAM.player.up + (CAM.boat.up - CAM.player.up) * k, f.z + CAM.player.back + (CAM.boat.back - CAM.player.back) * k);
-      out.tgt.set(f.x, f.y + CAM.player.aim + (CAM.boat.aim - CAM.player.aim) * k, f.z);
+      const low = (innerHeight <= 430 && camera.aspect > 1.5 ? 1 : 0) * (1 - k); // 납작한 폰: 아래 상자가 주인공 몸을 덮지 않게 조금 물러나 내려다본다
+      const say = low * (rig.lift ?? 0); // 말하는 창이 뜬 동안에는 더 높이서 본다. 앞에 선 사람의 머리가 화면을 가리지 않는다
+      out.pos.set(f.x, f.y + CAM.player.up + low * 0.3 + say * 0.9 + (CAM.boat.up - CAM.player.up) * k, f.z + CAM.player.back + low * 1.0 + (CAM.boat.back - CAM.player.back) * k);
+      out.tgt.set(f.x, f.y + CAM.player.aim - low * 0.75 - say * 0.55 + (CAM.boat.aim - CAM.player.aim) * k, f.z);
       out.fov = CAM.player.fov;
     } else if (viewMode === 'island') {
-      const [cx, cz] = CENTER[viewIsland];
+      const [x, z] = CENTER[viewIsland];
       const p = rad(CAM.island.pitch);
+      // 새 땅은 지은 마을만 화면 왼쪽에 담는다(오른쪽에는 닮은 지역 카드가 선다)
+      const d = rig.dist.island * (land ? 0.82 : 1);
+      const cx = land ? x + d * 0.16 : x;
+      const cz = land ? z - 5 : z;
       out.tgt.set(cx, 1.2, cz + 1.5);
-      out.pos.set(cx, 1.2 + Math.sin(p) * rig.dist.island, cz + 1.5 + Math.cos(p) * rig.dist.island);
+      out.pos.set(cx, 1.2 + Math.sin(p) * d, cz + 1.5 + Math.cos(p) * d);
       out.fov = CAM.island.fov;
     } else if (viewMode === 'map') {
       const p = rad(CAM.map.pitch);
@@ -961,19 +1099,30 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    // 납작한 폰에서 말하는 창이 아래를 덮는 동안에는 장면을 위로 올린다: 말하는 사람과 짓는 건물이 창 위에 보이게
+    const up = viewMode === 'player' && !(ride?.k > 0.3) && document.body.classList.contains('talking') ? (innerHeight <= 430 && camera.aspect > 1.5 ? (document.body.classList.contains('crowd') ? 0.15 : 1) : 0.6) : 0; // crowd: 취임식처럼 주민이 앞에 둘러서 있으면 덜 올린다(머리가 잘린다). 큰 화면에서도 말하는 창이 주인공의 머리를 덮지 않게 조금 올린다
+    rig.lift = (rig.lift ?? 0) + (up - (rig.lift ?? 0)) * (1 - Math.exp(-dt * 6));
+    const feast = viewMode === 'title' && document.querySelector('.board.k-end') ? 1 : 0; // 끝 화면은 오른쪽이 판이다. 네 지역을 왼쪽 빈자리로 옮긴다
+    if (feast) camera.setViewOffset(camera.aspect * 100, 100, camera.aspect * 27, innerHeight <= 430 ? 16 : 0, camera.aspect * 100, 100);
+    else if (rig.lift > 0.003) camera.setViewOffset(camera.aspect * 100, 100, 0, 20 * rig.lift, camera.aspect * 100, 100);
+    else if (camera.view?.enabled) camera.clearViewOffset();
     camera.lookAt(v3);
     camera.updateMatrixWorld();
     // 안개와 그림자 범위는 보는 방식에 맞춘다
     const fogWant = ride?.fog ?? (viewMode === 'player' ? LOOK.fog.player : viewMode === 'island' ? LOOK.fog.island : LOOK.fog.map);
     fogNow += (fogWant - fogNow) * (1 - Math.exp(-dt * (ride ? 1.6 : 3)));
-    L.setFog(fogNow);
+    L.setFog(fogNow, ride?.air);
+    L.setRush(ride?.rush ?? 0, ride?.head);
     let sx = 0;
     let sz = 0;
     let sr = 92 * GROW;
     if (ride && hero.onBoat) {
-      sx = ride.sx;
-      sz = ride.sz;
-      sr = 32;
+      // 하늘 높이 떴을 때(ride.all)는 네 지역을 다 담는 넓은 범위 그대로 둔다
+      if (!ride.all) {
+        sx = ride.sx;
+        sz = ride.sz;
+        sr = 32;
+      }
     } else if (viewMode === 'player' || viewMode === 'island') {
       let bestD = Infinity;
       for (const id of IDS) {
@@ -1021,6 +1170,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       };
       isle.tall.forEach(look);
       for (const b of stage.boats) if (b.at === hero.island) look({ x: b.x - g.x, z: b.z - g.z, r: 1.5, top: 4.6 }); // 매어 둔 배의 돛
+      for (const t of stage.parkedTrucks()) if (t.at === hero.island) look({ x: t.x - g.x, z: t.z - g.z, r: 1.6, top: t.obj.position.y + 2.4 }); // 세워 둔 트럭
     }
     holeK += ((hit ? 1 : 0) - holeK) * (1 - Math.exp(-dt * 9));
     nearK += ((close ? 1 : 0) - nearK) * (1 - Math.exp(-dt * 6));
@@ -1070,18 +1220,20 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     sea.setMode(L.mode);
     if (clouds) clouds.visible = L.mode === 'high';
     islets?.userData.setMode(L.mode);
-    pass.setMode(L.mode);
-    applySkin(pass.group, skins[L.mode]);
+    if (pass) {
+      pass.setMode(L.mode);
+      applySkin(pass.group, skins[L.mode]);
+    }
     skinSea();
     for (const id of IDS) {
       const isle = isles[id];
       isle.setMode(L.mode);
-      for (const r of isle.residents) {
+      for (const r of people(isle)) {
         if (r.person) dress(r.person.group);
         if (r.bubble) applySkin(r.bubble, skins.person[L.mode]);
       }
     }
-    dress(hero.person.group);
+    dress(hero.person.group, skins.hero);
     stage.reskin();
     hands.reskin();
     shadowKey = '';
@@ -1103,6 +1255,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   let fpsT = 0;
   let autoT = 0;
   let autoN = 0;
+  let slow = 0; // 이어서 느렸던 초
   let autoDone = look === 'high' || look === 'light';
   let slowTick = 0;
   function tick(dt) {
@@ -1116,6 +1269,8 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     for (const id of IDS) for (const fn of isles[id].tickers) fn(dt, time);
     pool.update(dt);
     updateCamera(dt);
+    sea.follow(camera);
+    runClock(dt);
     updateMarks(dt);
     updateHole(dt);
     for (const obj of effects) obj.quaternion.copy(camera.quaternion);
@@ -1147,14 +1302,17 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       fpsN = 0;
       fpsT = 0;
     }
-    // 처음 4초가 너무 느리면 가벼운 화면으로 바꾼다(look을 정해 주지 않았을 때만)
+    // 언제든 4초 이어서 느리면(초당 25장 아래) 가벼운 화면으로 바꾼다(look을 정해 주지 않았을 때만)
     if (!autoDone && real < 1) {
       autoT += real;
-      if (autoT > 0.8) autoN++;
-      if (autoT >= 4) {
-        autoDone = true;
-        const average = autoN / (autoT - 0.8);
-        if (L.mode === 'high' && average < 18) setLook('light', 'slow');
+      autoN++;
+      if (autoT >= 1) {
+        slow = autoN / autoT < 25 ? slow + 1 : 0;
+        autoT = autoN = 0;
+        if (L.mode === 'high' && slow >= 4) {
+          autoDone = true;
+          setLook('light', 'slow');
+        }
       }
     }
   }
@@ -1168,6 +1326,10 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     resize.h = h;
     L.resize(w, h);
     if (booted || force) refit();
+    if (paused && booted) { // 크기가 바뀌면 그림판이 지워지는데 멈춘 동안에는 다시 그리는 이가 없다
+      tick(0.001);
+      L.render(0);
+    }
   }
 
   // ── 누르기와 글쇠 ──────────────────────────────────────────────────────
@@ -1183,10 +1345,15 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   };
   const onDown = (e) => {
     if (e.button > 0) return;
-    if (hands?.on) return void (paused || touch(e, 'down'));
+    if (hands?.on) {
+      if (paused) return;
+      canvas.setPointerCapture?.(e.pointerId); // 아래 말풍선 위로 지나가도 계속 끌린다
+      return touch(e, 'down');
+    }
     press = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
   };
   const onUp = (e) => {
+    if (hands?.on) return touch(e, 'up');
     if (!press || press.id !== e.pointerId) return;
     const quick = performance.now() - press.t < 700 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 14;
     press = null;
@@ -1230,6 +1397,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
   globalThis.addEventListener('keydown', onKey);
   globalThis.addEventListener('keyup', onKey);
   globalThis.addEventListener('blur', onBlur);
@@ -1242,14 +1410,17 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     else queue.push(fn);
   };
 
-  const ready = loadModels().then((models) => {
+  const ready = loadModels().then(async (models) => {
     if (disposed) return;
     M = models;
-    build();
+    await build();
+    if (disposed) return;
     booted = true;
     for (const fn of queue.splice(0)) fn();
     last = performance.now();
     tick(0.001);
+    await L.warm();
+    if (disposed) return;
     L.render(0);
     raf = requestAnimationFrame(frame);
     emit('ready', { look: L.mode });
@@ -1271,8 +1442,16 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
         if (!isles[id]) return;
         home = id;
         placeHero(id);
+        stage.trip.sync(); // 기차가 우리 역에 와 선다
         rig.snap = true;
       });
+    },
+    // 하루의 때(0 아침 … 1 해 질 녘)를 알려 준다. 오늘 목표를 채울수록 해가 기운다(app.mjs)
+    setHour(hour) {
+      if (clock.pin == null) clock.to = Math.min(1, Math.max(0, hour || 0));
+    },
+    get hour() {
+      return clock.at;
     },
     setState(state) {
       run(() => {
@@ -1280,11 +1459,39 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
         applyState();
       });
     },
+    // 새 땅(land: 'N')의 빈 땅 여섯 칸. built: 칸마다 지은 시설 이름(없으면 null), ghost: { at, what } 미리 보기, sign: { at, what } 못 지은 것의 팻말
+    setLots({ built = [], ghost = null, sign = null } = {}) {
+      return after(() => {
+        const isle = isles[land];
+        if (!isle) return;
+        // 미리 보기를 고르는 동안에는 그 빈 땅이 통째로 보이게 물러나 본다. 아래쪽은 고르는 판이 덮으므로 조금 아래를 본다
+        rig.focus = null;
+        if (ghost && !reduced) {
+          const s = isle.slots[ghost.at];
+          const base = v1.set(isle.group.position.x + s.x, heightAt(land, s.x, s.z), isle.group.position.z + s.z);
+          rig.focus = { pos: base.clone().add(v2.set(Math.sin(s.ry * 0.8) * 20.5, 10.4, Math.cos(s.ry * 0.8) * 20.5)), tgt: base.clone().add(v2.set(0, -1.1, 0)), fov: 50 };
+        }
+        isle.slots.forEach((slot, i) => {
+          const want = built[i] ?? null;
+          if (slot.town && slot.town !== want) isle.clearSlot(i);
+          slot.town = want;
+          isle.setGhost(i, want ? null : ghost?.at === i ? ghost.what : sign?.at === i ? sign.what : null, ghost?.at !== i);
+          if (want) isle.buildSlot(i);
+          slot.mark.visible = !want;
+        });
+        navDirty = true;
+        L.staleShadow();
+      });
+    },
     setBubbles(map) {
       run(() => {
         bubbles = map ?? {};
         for (const id of near) syncNear(id);
       });
+    },
+    // 찾아온 이웃 손님을 타는 곳 옆에 세운다. 빈 목록이면 모두 돌아간다
+    setGuests(list) {
+      run(() => setGuests(list));
     },
     setTarget(id) {
       run(() => {
@@ -1306,14 +1513,18 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       listeners.get(name).add(fn);
       return () => listeners.get(name)?.delete(fn);
     },
-    // 이웃에 간다: A ↔ C는 트럭으로 산길을, A ↔ B는 기차로 바다 위 철길을, 나머지는 배로. 부르는 쪽은 늘 sail만 부르면 된다
-    // o: { kind: 'first'|'again'|'back'|'backAgain', ask: 약속(대답이 끝날 때까지 관문을 넘지 않는다), veil: async (on) => {}, onCue: (이름) => {} }
+    // 이웃에 간다: A ↔ C는 트럭으로 산길을, B ↔ D는 트럭으로 다리를, A ↔ B와 C ↔ D는 기차로 바다 위 철길을, 나머지는 배로. 부르는 쪽은 늘 sail만 부르면 된다
+    // o: { kind: 'first'|'again'|'back'|'backAgain', ask: 약속(대답이 끝날 때까지 관문을 넘지 않는다), veil: async (on) => {}, onCue: (이름) => {}, by: 'air'(초대받아 갈 때: 어느 짝이든 비행기로 하늘길을 난다) }
     sail(from, to, o = {}) {
       return after(() => {
         if (!isles[from] || !isles[to] || from === to) return false;
-        if (hero.island !== from && !hero.onBoat) placeHero(from, ...isles[from].target(STOP[wayBetween(from, to)]).stand);
+        if (hero.island !== from && !hero.onBoat) placeHero(from, ...isles[from].target(STOP[o.by === 'air' ? 'air' : wayBetween(from, to)]).stand);
         return stage.sail(from, to, o);
       });
+    },
+    // 마을 만들기의 여는 장면: 먼바다에서 두리와 배를 타고 새 땅에 온다. o는 sail과 같다(onCue의 'sight'는 섬이 보일 때). 시작 자리에 서면 풀린다
+    voyage(o = {}) {
+      return after(() => (land ? stage.sail(null, land, o) : false));
     },
     // 가는 길의 이야기: 'talk' 말하는 동안, 'ask' 대답을 기다리는 동안, null 창밖을 보는 동안
     hold(mode) {
@@ -1330,6 +1541,10 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     // 길동무 두리를 타는 곳('truck:A', 'station:A', 'dock:A') 옆에 세운다. null이면 숨긴다
     setMate(target) {
       run(() => stage.trip.setMate(target));
+    },
+    // 초대받아 갈 때 탈 비행기를 그 지역 선착장 옆 물에 대 놓는다
+    callPlane(id) {
+      run(() => stage.trip.callPlane(id));
     },
     // 대상의 자리(세계 좌표). 없으면 null. 화면 쪽은 anchorOf('truck:A')로 트럭 타는 곳이 있는지 알아본다
     anchorOf(id) {
@@ -1384,6 +1599,15 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
     resize() {
       resize(true);
     },
+    // 지금 화면을 사진으로(끝 화면에 거는 잔치 사진). 그린 바로 뒤에 옮겨야 빈 그림이 안 된다
+    photo(width = 960) {
+      const c = document.createElement('canvas');
+      c.width = width;
+      c.height = Math.round((width * canvas.height) / canvas.width);
+      L.render(0);
+      c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.86);
+    },
     stats() {
       const info = L.renderer.info;
       L.bufferSize(size);
@@ -1406,6 +1630,13 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       },
       // 시험용: 체험에서 지금 눌러야 할 자리들의 화면 좌표(px)
       hand: () => (hands?.spots() ?? []).map((p) => p.project(camera)).map((p) => [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight]),
+      // 시험용: 다음 것을 끌고 갈 길의 화면 좌표(px). 끌 것이 없으면 null
+      haul() {
+        const ends = hands?.haul()?.map((p) => p.project(camera)).map((p) => [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight]);
+        return ends && [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1, 1].map((t) => ends[0].map((v, i) => v + (ends[1][i] - v) * t));
+      },
+      // 시험용: 하루의 때를 붙잡아 둔다(null이면 놓아준다)
+      hour: (at) => ((clock.pin = at), at != null && (clock.to = at)),
       // 시험용: 주인공을 섬 안의 한 자리에 세운다
       place: (id, x, z, ry) => placeHero(id, x, z, ry),
       // 큰 것부터 [이름, 세모 수, 개수]
@@ -1453,7 +1684,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
         if (hero.person.type === type) return;
         scene.remove(hero.person.group);
         hero.person = M.createPerson({ type, island: home, look: 'high' });
-        dress(hero.person.group);
+        dress(hero.person.group, skins.hero);
         hero.person.face(hero.ry, true);
         scene.add(hero.person.group);
       });
@@ -1465,6 +1696,7 @@ export function createWorld(canvas, { look = 'auto', onReady, hero: heroKind = '
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
       globalThis.removeEventListener('keydown', onKey);
       globalThis.removeEventListener('keyup', onKey);
       globalThis.removeEventListener('blur', onBlur);

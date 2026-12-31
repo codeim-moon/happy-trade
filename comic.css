@@ -1,0 +1,162 @@
+/* 문제 이야기의 움직이는 컷 만화(ui/comic.mjs). 컷 안의 크기는 모두 컷 칸에 견주어 정한다(cqw, cqh). 넓적한 칸(폰)에서는 위의 그림이 왼쪽으로 간다 */
+.comic { position: relative; width: 100%; min-width: 0; }
+.cuts { display: flex; gap: .7rem; height: var(--cut, 17.5rem); cursor: pointer; }
+.cut { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 1.1rem; background: var(--paper-hi); border: var(--bd) solid var(--bark-deep); box-shadow: inset 0 0 0 .22rem #fff, 0 .25rem 0 var(--lip); padding: .4rem .4rem 0; transition: flex-grow .35s; }
+.cut:nth-child(odd) { rotate: -.35deg; } .cut:nth-child(even) { rotate: .3deg; }
+.cut:not(.on) { background: var(--tray); border: var(--bd) dashed var(--edge); box-shadow: none; } .cut:not(.on) > * { visibility: hidden; }
+.cutpic { flex: 1; min-height: 0; container-type: size; overflow: hidden; border-radius: .7rem; background: #cfeaf3 50% 100% / cover no-repeat; }
+.cutcap { flex: none; display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 3.1rem; padding: .2rem .3rem .3rem; font-size: 1.06rem; line-height: 1.3; font-weight: 700; text-align: center; text-wrap: balance; word-break: keep-all; color: var(--ink); }
+.cutcap i { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--bark); color: #fff; font: 1rem/1 var(--font-round); }
+
+.cutin { --f0: 57cqh; height: 100%; display: flex; flex-direction: column; justify-content: space-between; align-items: center; position: relative; }
+.tall:not(.boxed) .cutin { --f0: 84cqh; }
+.cuttop { display: flex; justify-content: center; align-items: center; gap: 2.5cqw; padding: 3.5cqh 3cqw 0; max-width: 100%; min-width: 0; }
+.tall .cuttop { position: absolute; right: 0; top: 0; }
+/* 머리 위 생각 그림 */
+.cutcloud { position: relative; display: grid; justify-items: center; gap: .1rem; min-width: 0; padding: 2cqh 3.5cqw; border-radius: 1.3rem; background: #fff; border: .14rem solid var(--bark); }
+.cutcloud::before, .cutcloud::after { content: ""; position: absolute; left: 44%; top: calc(100% + .1rem); width: .75rem; height: .6rem; border-radius: 50%; background: #fff; border: .14rem solid var(--bark); } .cutcloud::after { left: 40%; top: calc(100% + .75rem); width: .4rem; height: .34rem; }
+.cutcloud > span:first-child { display: flex; justify-content: center; gap: .8cqw; min-width: 0; } .cutcloud > span:first-child img { height: 25cqh; width: auto; min-width: 0; max-width: 34cqw; object-fit: contain; }
+.cutcloud > span:first-child img:nth-last-child(n + 3), .cutcloud > span:first-child img:nth-last-child(n + 3) ~ img { height: 19cqh; max-width: 18cqw; }
+.cutcloud .no { filter: grayscale(1); opacity: .38; }
+.cutcoins { display: flex; justify-content: center; } .cutcoins .coin { width: max(1.1rem, 9.5cqh); height: max(1.1rem, 9.5cqh); object-fit: contain; margin-left: -.18rem; } .cutcoins .coin:first-child { margin-left: 0; } .cutcoins:empty { display: none; }
+.cutcoins.many .coin { width: max(.95rem, 8cqh); height: max(.95rem, 8cqh); margin-left: -.42rem; } .cutcoins.many .coin:first-child { margin-left: 0; }
+.cutnum { flex: none; display: flex; align-items: baseline; gap: .1rem; font-family: var(--font-round); font-size: max(1.2rem, 11cqh); line-height: 1; color: var(--bark-deep); background: var(--sun); border: .14rem solid var(--bark); border-radius: 1rem; padding: .1em .4em .2em; }
+.cutnum span { font-size: 1.65em; font-variant-numeric: tabular-nums; }
+.tall .cutnum { margin: 0 1cqw 0 0; }
+/* 말풍선 */
+.cutsay { position: relative; margin: 0; min-width: 0; padding: .3rem .8rem .45rem; border-radius: 1.2rem; background: #fff; border: .14rem solid var(--bark); font-family: var(--font-round); font-size: clamp(1.05rem, 7.4cqw, 1.5rem); line-height: 1.25; color: var(--bark-deep); text-align: center; text-wrap: balance; word-break: keep-all; transform-origin: 30% 120%; }
+.cutsay::after { content: ""; position: absolute; left: 28%; top: calc(100% - .1rem); width: .9rem; height: .75rem; background: #fff; border: solid var(--bark); border-width: 0 .14rem .14rem 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 88% 100%, 0 14%); border-radius: 0 0 .6rem 0; transform: skewX(-28deg); }
+/* 서 있는 사람과 물건. 자리가 모자라면 겹쳐 선다 */
+.cutfolk { --fh: min(var(--f0), calc(var(--most, 160cqw) / var(--w))); --lap: min(0px, calc((94cqw - var(--w) * var(--fh)) / var(--n) / 2)); display: flex; justify-content: center; align-items: flex-end; width: 100%; min-width: 0; margin-top: auto; padding-bottom: 2.5cqh; }
+.who, .thing { position: relative; flex: none; display: grid; justify-items: center; margin-inline: var(--lap); transform-origin: 50% 100%; }
+.who::before, .cutfolk > .thing::before { content: ""; position: absolute; left: 22%; right: 22%; bottom: -.6cqh; height: 4.5cqh; border-radius: 50%; background: rgba(60, 40, 15, .22); filter: blur(2px); }
+.fig { position: relative; height: var(--fh); width: auto; object-fit: contain; }
+.thing > .art { position: relative; height: calc(var(--fh) * .66); width: auto; max-width: 40cqw; object-fit: contain; }
+.thing > .art[src*="/person-"] { height: calc(var(--fh) * .86); } .thing > .art[src*="/town-"] { height: calc(var(--fh) * .98); max-width: 46cqw; } .thing > .art[src*="/ui-"] { height: calc(var(--fh) * .8); }
+.onit { display: flex; margin-bottom: -5cqh; z-index: 1; } .onit .art { height: calc(var(--fh) * .3); width: auto; } .onit + .art { height: calc(var(--fh) * .42); }
+.ghost .fig { filter: brightness(0) opacity(.16); } .ghost::before { display: none; }
+.cutfolk { --wp: min(24cqh, calc(80cqw / var(--n))); }
+.wishpop { position: absolute; bottom: calc(100% - var(--fh) * .22); left: 50%; translate: -50%; width: var(--wp); height: var(--wp); display: grid; place-items: center; background: #fff; border: .12rem solid var(--bark); border-radius: 50%; z-index: 1; } .wishpop img { width: 68%; height: 68%; object-fit: contain; }
+.wishpop::after { content: ""; position: absolute; top: calc(100% + .05rem); left: 50%; width: .4rem; height: .34rem; border-radius: 50%; background: #fff; border: .1rem solid var(--bark); }
+.tall:has(.wishpop) .cutin { --f0: 70cqh; }
+.held { position: absolute; right: 2%; bottom: 20%; z-index: 1; } .held img { height: calc(var(--fh) * .36); width: auto; } .held img[src*="tangerine"] { height: calc(var(--fh) * .2); }
+.cuttag { position: relative; z-index: 1; margin-top: -.3rem; padding: .05rem .55rem .15rem; border-radius: .6rem; background: var(--honey-soft); border: .12rem solid var(--bark); font: 1.05rem/1.25 var(--font-round); color: var(--bark-deep); white-space: nowrap; }
+/* 진열대: 사람은 뒤에 서고 물건은 판 위에 */
+.stall .cutin { --f0: 68cqh; } .stall .cutfolk { position: absolute; inset: auto 0 13cqh; padding: 0; }
+.cutshelf { position: relative; margin-top: auto; width: 100%; height: 52cqh; display: flex; justify-content: space-evenly; align-items: flex-end; padding: 0 2cqw 4cqh; }
+.cutshelf::before { content: ""; position: absolute; inset: 24cqh 0 0; background: linear-gradient(#e0b27c 0 3cqh, #b57c48 3cqh); border-top: .14rem solid var(--wood-deep); }
+.cutshelf .thing { margin: 0; } .cutshelf .thing > .art { height: 34cqh; max-width: 30cqw; } .cutshelf .pile { position: relative; display: flex; justify-content: center; } .cutshelf .pile img { height: 32cqh; width: auto; max-width: 24cqw; object-fit: contain; margin-inline: -1cqw; }
+.stall:not(:has(.who)) .cutshelf { height: 88cqh; } .stall:not(:has(.who)) .cutshelf::before { top: 58cqh; } .stall:not(:has(.who)) .cutshelf .thing > .art { height: 54cqh; max-width: 42cqw; } .stall:not(:has(.who)) .cutshelf .pile img { height: 46cqh; }
+/* 상자가 있는 칸: 왼쪽에 상자, 오른쪽에 사람 */
+.boxed .cutin { --f0: 56cqh; --most: 72cqw; display: grid; grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); justify-content: stretch; padding-left: 2.5cqw; column-gap: 1cqw; }
+.boxed .cuttop { position: static; grid-area: 1 / 2; align-self: center; justify-self: center; padding: 2cqh 0 0; } .boxed .cutfolk { grid-area: 2 / 2; --lap: min(0px, calc((42cqw - var(--w) * var(--fh)) / var(--n) / 2)); }
+.cutbox { grid-area: 1 / 1 / 3; align-self: center; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 1.4cqh; width: 52cqw; height: min(90cqh, 52cqw); padding: 1.8cqh; border-radius: 1rem; background: #b57c48; border: .16rem solid var(--wood-deep); box-shadow: inset 0 .2rem 0 #d6a26a; }
+.cutbox.b2 { height: min(62cqh, 34cqw); }
+.cutbox.b10 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5cqh .5cqw; height: min(70cqh, 34cqw); background: none; border: 0; box-shadow: none; padding: 0; } .cutbox.b10 > span { background: none; padding: 0; } .on .cutbox.b10 > span .art { height: 100%; animation-delay: calc(var(--i) * .09s + .3s); } /* 낱개를 세어 보는 칸(풍선 열 개) */
+.cutbox > span { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: .7rem; background: #fff6e2; padding: .1rem; } .cutbox .art { flex: 0 1 auto; min-height: 0; max-width: 90%; height: 76%; object-fit: contain; }
+.cutbox small { flex: none; font: 1rem/1.15 var(--font-round); color: var(--bark-deep); white-space: nowrap; }
+.cutbox .off { background: rgba(255, 246, 226, .28); border: .14rem dashed #fff0cf; } .cutbox .off .art { filter: grayscale(1) brightness(.35); opacity: .3; } .cutbox .off small { color: #3b2412; }
+.boxed:not(:has(.who, .thing)) .cutin { grid-template-columns: 1fr; padding: 0; justify-items: center; } .boxed:not(:has(.who, .thing)) .cutbox { width: min(88cqw, 130cqh); height: min(88cqh, 80cqw); }
+.cutnum small { font-size: max(1rem, .62em); margin-right: .25rem; } .cutcoins .empty { filter: grayscale(1); opacity: .35; } .ghost .art { filter: grayscale(1); opacity: .5; }
+.cant::after { content: "✕"; position: absolute; right: 4%; top: 12%; display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--warn); border: .14rem solid #fff; color: #fff; font: 700 1.15rem/1 var(--font-body); z-index: 1; }
+
+/* 넓적한 칸 */
+@container (min-aspect-ratio: 19/10) {
+  .cutin { --f0: 84cqh; flex-direction: row; align-items: flex-end; justify-content: center; gap: 1cqw; }
+  .cutsay { font-size: clamp(1rem, 5.6cqw, 1.4rem); padding-inline: .6rem; } .cutcloud > span:first-child img:only-child { height: 40cqh; }
+  .cut.tall:not(.boxed) .cutin { --f0: 90cqh; } .cut:not(.tall, .boxed) .cuttop { flex: 0 1 46cqw; align-self: center; flex-wrap: wrap; padding: 0 0 0 1.5cqw; }
+  .boxed .cutin { --f0: 62cqh; } .cutbox { width: 50cqw; height: 92cqh; } .cutbox.b2 { height: 74cqh; }
+  .cut:not(.tall, .boxed) .cutfolk { --most: 85cqw; --lap: min(0px, calc((50cqw - var(--w) * var(--fh)) / var(--n) / 2)); flex: 1 1 0; }
+}
+
+/* 움직임: 컷이 톡, 사람이 하나씩, 말풍선이 톡, 그다음에는 까딱까딱 */
+.cut.on { animation: cutin .38s cubic-bezier(.3, 1.5, .5, 1) backwards; }
+.on .who, .on .thing { animation: hopin .42s calc(var(--i) * .22s + .22s) cubic-bezier(.3, 1.5, .5, 1) backwards; }
+.on .fig { animation: nod 1.9s calc(var(--i, 0) * -.43s) ease-in-out infinite; transform-origin: 50% 100%; }
+.on .cutsay { animation: hopin .4s .55s cubic-bezier(.3, 1.6, .5, 1) backwards; } .on .cutcloud { animation: hopin .4s .15s cubic-bezier(.3, 1.5, .5, 1) backwards; }
+.on .wishpop, .on .held { animation: hopin .35s calc(var(--i, 0) * .22s + .5s) cubic-bezier(.3, 1.6, .5, 1) backwards; }
+.on .run { animation: runin 1.1s .1s ease-out backwards; } .on .run .fig { animation: jog .42s ease-in-out infinite; }
+.on .go .art { animation: drive 2.4s 1s ease-in-out infinite alternate; } .on .come { animation: runin 1s .2s ease-out backwards; } .on .making .art { animation: made .9s ease-in-out infinite; }
+.run::after { content: ""; position: absolute; right: 20%; top: 14%; width: .5rem; height: .7rem; border-radius: 60% 60% 60% 60% / 80% 80% 45% 45%; background: #7cc9ea; box-shadow: .8rem .5rem 0 -.05rem #7cc9ea, -1.9rem .2rem 0 -.05rem #7cc9ea; animation: sweat .8s ease-in infinite; }
+.on .cutbox > span:not(.off) .art, .on .cutbox > span:not(.off) small { animation: hopin .45s calc(var(--i) * .3s + .5s) cubic-bezier(.3, 1.6, .5, 1) backwards; }
+.on.shake .cutpic { animation: rumble .5s .5s linear 5; }
+@keyframes rumble { 20%, 60% { translate: -.18rem .06rem; } 40%, 80% { translate: .18rem -.06rem; } }
+@keyframes cutin { from { opacity: 0; scale: .7; } }
+@keyframes hopin { from { opacity: 0; scale: .3; } }
+@keyframes nod { 50% { rotate: 1.6deg; translate: 0 -.12rem; } }
+@keyframes jog { 50% { translate: 0 -.55rem; rotate: 3deg; } }
+@keyframes runin { from { opacity: 0; translate: -9rem 0; } }
+@keyframes drive { to { translate: .7rem 0; } }
+@keyframes made { 50% { scale: 1.07 .95; } }
+@keyframes sweat { from { opacity: 0; translate: 0 -.3rem; } 40% { opacity: 1; } to { opacity: 0; translate: -.3rem 1.1rem; } }
+
+.again { position: absolute; right: 0; bottom: calc(100% + .25rem); visibility: hidden; min-height: 2.4rem; padding: .1rem .9rem .2rem; border-radius: 1.2rem; background: var(--paper); border: .12rem solid var(--bark); font: 1.05rem/1.2 var(--font-round); color: var(--bark-deep); } .seen > .again { visibility: visible; } .again:active { translate: 0 .1rem; }
+.cut.extra { flex-grow: 1.35; border-color: var(--warn); }
+
+/* 문제 카드: 위에 만화, 아래에 물음과 고를 것. 맞히면 마지막 컷과 까닭이 나란히 */
+.asks > .asks { width: 100%; } .askcard:has(> .comic) { width: 100%; gap: .6rem; padding: .8rem 1.2rem 1rem; }
+.askcard:has(> .comic) .dots { min-height: 1.7rem; align-items: center; }
+.askcard:has(.dragset) { --cut: 12.4rem; }
+.pickpic { display: grid; justify-items: center; } .pickpic .art { height: 3.6rem; width: auto; } .askpicks:has(.pickpic) .pick { display: flex; justify-content: center; align-items: center; gap: .7rem; font-size: var(--t-body); text-wrap: balance; } .askcard:has(.pickpic) { --cut: 16rem; }
+.askcard.yes:has(> .comic) { grid-template-columns: 27rem 1fr; column-gap: 1.6rem; align-items: center; } .askcard.yes:has(> .comic) > * { grid-column: 2; } .askcard.yes:has(> .comic) > .comic { grid-column: 1; grid-row: 1 / span 4; --cut: 22rem; } .askcard.yes .cut { rotate: none; } .askcard.yes .again { bottom: auto; right: .9rem; top: .9rem; } .askcard.yes .cuttop { padding-right: 6.6rem; }
+.cuts:has(.extra) .cutcap { font-size: 1rem; }
+.askcard:not(:has(> .dots)) > .comic > .again { bottom: auto; top: calc(100% + .5rem); }
+/* '다음으로'는 어느 걸음에서나 오른쪽 위. 폰과 같은 자리이고, 아래 줄이 없어 만화 자리가 넓다 */
+@media (min-height: 431px) { .board:not(.k-end) { grid-template-rows: auto minmax(0, 1fr); } .board:not(.k-end) #panel-foot { position: absolute; right: 1.8rem; top: 4.6rem; min-height: 0; padding: 0; } .board:not(.k-end) > header p { margin-right: 14.5rem; } }
+/* 저녁과 지진: 화면 가운데 큰 만화와 물음 하나 */
+.toon { justify-items: center; align-content: center; gap: 1rem; } .toon > .evening, .toon > .comic { width: 100%; } .toon .comic { --cut: 23rem; } .toon .cuts .cutcap { font-size: 1.25rem; } .toon .again { bottom: auto; top: calc(100% + .6rem); }
+.toon .n1 .cuts { justify-content: center; } .toon .n1 .cut { flex: 0 1 40rem; } .toon .n1 .cutpic { background-position: 50% 60%; } @media (max-height: 430px) { .toon .n1 .cut { flex-basis: 24rem; } } /* 컷이 하나면 넓게 늘어나 그림 가운데 띠만 보인다 */
+.evening { gap: .9rem; } .evening .asktext { font-size: 1.7rem; text-align: center; } .evening .askrow { justify-content: center; gap: .8rem; } .evening .askrow .chip { font-size: 1.25rem; padding: .7rem 1.4rem .8rem; }
+.evening .cuts { justify-content: center; } .evening .cuts:has(.extra) .cut:not(.extra) { display: none; } .evening .cut.extra { flex: 0 1 34rem; border-color: var(--good, #2f7d4f); }
+.toon > div.note { width: min(100%, 34rem); } .toon:has(.note) .comic { --cut: 18rem; } .toon:has(.safety) .comic { --cut: 20rem; }
+.strip { grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; gap: .7rem; } .strip > li { display: grid; min-width: 0; } .strip .pick { display: grid; padding: 0; min-height: 0; border-radius: 1.1rem; } .strip .cutfolk { --most: 120cqw; } .strip .cut { height: 19rem; border: 0; box-shadow: none; rotate: none; pointer-events: none; } .strip .cutcap { min-height: 5.6rem; font-size: 1.15rem; align-items: center; }
+.domino.strip .pick::before { z-index: 2; left: .5rem; top: .5rem; background: #fff; } .domino.strip .pick.on::before { background: var(--honey); }
+/* 마지막 기록: 왼쪽 그래프, 오른쪽 만화, 그 아래에 물음 */
+.final:has(.evening) { grid-template-columns: 1.15fr 1fr; gap: .7rem 1.4rem; align-items: end; align-content: center; } .final:has(.evening) .big { grid-column: 1 / -1; } .final .evening { display: contents; } .final .evening > :not(.comic) { grid-column: 1 / -1; justify-self: center; } .final .comic { --cut: 20rem; } .final .evening .asktext { font-size: 1.45rem; } .final .again { bottom: calc(100% + .3rem); }
+/* 이야기 창 안의 작은 만화 */
+.talk .comic { --cut: 13.5rem; } .talk .again { display: none; } .talk .cutcap { min-height: 2.4rem; } .talk .cutpic { background-position: 50% 82%; } .talk .n1 .cuts { justify-content: center; } .talk .n1 .cut { flex: 0 1 27rem; }
+
+@media (max-height: 430px) and (min-aspect-ratio: 3/2) {
+  .cutpic { background-position: 50% 86%; } .comic { --cut: 10rem; } .cuts { gap: .5rem; } .cut { padding: .25rem .25rem 0; } .cutcap { min-height: 1.7rem; font-size: 1rem; padding: 0 .2rem .1rem; line-height: 1.2; } .cutcap i { width: 1.3rem; height: 1.3rem; }
+  .cuts:has(.extra) .cut:nth-last-child(n + 3) { display: none; } .cuts:has(.extra) .cutcap { font-size: 1.2rem; } /* 틀린 뒤에는 마지막 두 컷만 크게 */
+  .again { bottom: auto; top: calc(100% + .1rem); min-height: 1.9rem; } .again::after { content: ""; position: absolute; inset: -.6rem -.5rem; } /* 보이는 크기는 그대로, 누르는 자리만 40px로 */ .askcard:has(> .comic) .asktext, .evening .asktext { padding-inline: 5.6rem; } .askcard.yes .again { min-height: 2rem; }
+  .askcard:has(> .comic) { padding: .3rem .8rem .4rem; gap: .25rem; } .askcard:has(> .comic) .dots { min-height: 0; }
+  .askcard.yes:has(> .comic) { grid-template-columns: 27rem 1fr; gap: .5rem 1.4rem; } .askcard.yes:has(> .comic) > .comic { grid-row: 1 / span 3; --cut: 17.6rem; }
+  .pickpic { display: flex; align-items: center; gap: .2rem; } .pickpic .art { height: 2.4rem; } .cuttag { font-size: 1.1rem; } .askpicks:has(.pickpic) .pick { gap: .4rem; padding-inline: .5rem; font-size: 1.1rem; }
+  .askcard:has(.dragset) > .comic { --cut: 7.8rem; } .askcard .draghint:not(.say) { display: none; } .askcard:has(.draghint.say) .asktext { display: none; } .askcard .dragto { min-height: 4.8rem; } .askcard .dragin { min-height: 1rem; } .askcard .dragin img { height: 1.8rem; } .askcard:has(.dragset) { padding-block: .3rem; gap: .2rem; }
+  .toon { gap: .4rem; align-content: start; } .toon .comic { --cut: 11.6rem; } .toon .cuts .cutcap { font-size: 1.1rem; } .toon .again { top: calc(100% + .2rem); } .toon:has(.note) .comic { --cut: 9.4rem; } .toon > div.note { grid-template-columns: 1fr auto; align-items: center; width: min(100%, 44rem); gap: .2rem .8rem; padding: .3rem .9rem .5rem; } .toon > div.note > b { grid-column: 1 / -1; } .toon > div.note textarea { height: 5rem; min-height: 0; } .toon:has(.safety) .comic { --cut: 12.4rem; } .toon .safety p { padding: .15rem .6rem .25rem; }
+  .toon.told:has(.note) :is(.asktext, .askrow) { display: none; } .evening .asktext { font-size: 1.35rem; } .evening .askrow { gap: .5rem; } .evening .askrow .chip { font-size: 1.15rem; padding: .3rem .9rem .4rem; }
+  .strip .cut { height: 17rem; } .strip .cutcap { min-height: 4.4rem; font-size: 1.05rem; } .strip { gap: .4rem; }
+  .final:has(.evening) { gap: .3rem 1rem; align-content: start; } .final:has(.evening) .chart { --rise: 3.4rem; height: 12.8rem; } .final .comic { --cut: 12rem; } .final .evening .asktext { font-size: 1.2rem; } .final .again { bottom: auto; top: calc(100% + .2rem); }
+  .talk .comic { --cut: 8.6rem; } .talk .cutcap { min-height: 1.6rem; font-size: 1.2rem; } .talk .cutcloud > span:first-child :is(img, img ~ img) { height: 34cqh; max-width: 17cqw; }
+}
+.comic + .safety { margin-top: 1.8rem; } /* [다시 보기] 단추가 안전 칸을 덮지 않게 */
+@media (max-height: 430px) { .comic + .safety { margin-top: 1.2rem; } }
+/* 태블릿처럼 세로가 넉넉하면 판의 알맹이를 키운다(아래위가 텅 비어 보이지 않게) */
+@media (min-height: 700px) {
+  .strip .cut { height: 23rem; } .strip .cutcap { font-size: 1.3rem; }
+  .whatif:not(:has(.after:not([hidden]))) { gap: 1.2rem; } .whatif:not(:has(.after:not([hidden]))) .whatrow { grid-template-columns: 5.4rem 14rem 1fr 5.4rem; padding-block: .9rem 1rem; } .whatif:not(:has(.after:not([hidden]))) .whatrow img { width: 5.4rem; height: 5.4rem; } .whatif:not(:has(.after:not([hidden]))) .whatrow i { height: 4rem; }
+  .asks > .askcard:not(:has(> .comic)) { gap: .6rem; padding-block: 1rem 1.2rem; } .askcard .askpic { height: 13rem; width: auto; } .askcard:has(.askright) .askpic { height: 7rem; }
+}
+@media (max-height: 430px) and (min-aspect-ratio: 3/2) { #tag button.quest { position: relative; } #tag button.quest::after { content: ""; position: absolute; inset: -11px 0; } } /* 폰 미션 띠: 보이는 크기는 그대로, 눌리는 높이만 40px 넘게 */
+/* 4차시 김밥 한 조각: 왼쪽 그림의 재료나 아래 단추를 누르면 이름난 지역이 하나씩 열린다 */
+.gimbap { display: grid; grid-template-columns: 15rem 1fr; gap: 1.6rem; align-items: center; } .gimbap .roll svg { display: block; width: 100%; filter: drop-shadow(0 .35rem .3rem rgba(59, 36, 18, .28)); }
+.gimbap .part { cursor: pointer; transform-box: fill-box; transform-origin: center; } .gimbap .part.pop { animation: pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+.gimbap ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; } .gimbap li { display: flex; align-items: center; gap: .8rem; padding: .4rem 1.1rem .5rem; border-radius: 1rem; background: var(--tray); font-size: var(--t-body); color: var(--soft); } .gimbap li span { min-width: 4.4rem; } .gimbap li b { font-family: var(--font-round); font-weight: 400; } .gimbap li.on { background: var(--honey-soft); color: var(--bark-deep); }
+@media (max-height: 430px) { .gimbap { grid-template-columns: 9.4rem 1fr; gap: 1rem; } .gimbap ul { grid-template-columns: 1fr 1fr; gap: .35rem; } .gimbap li { padding: .2rem .8rem .3rem; font-size: var(--t-small); gap: .5rem; } .gimbap li span { min-width: 3.4rem; } }
+/* 마지막 기록: 그래프만 먼저 크게. 지진 난 날의 막대를 누르면 만화와 물음이 나온다 */
+.lookbar { grid-column: 1 / -1; font-size: 1.6rem; } .final:not(.solo) > .lookbar { display: none; }
+.final.solo { grid-template-columns: 1fr; justify-items: center; } .final.solo .evening { display: none; } .final.solo .chart { max-width: 62rem; } .final.solo .chart > div { cursor: pointer; }
+.final.solo .chart > div:not(:first-child):hover i { filter: brightness(1.06); }
+.chart .plus { position: absolute; z-index: 2; left: 50%; bottom: 5.1rem; transform: translateX(-50%); padding: .1rem .6rem .2rem; border-radius: 2rem; background: var(--bark-deep); color: #fff8e6; font-style: normal; font-size: var(--t-small); white-space: nowrap; animation: cap-pop .35s; }
+.final .chart > div { border-radius: 1rem; } .cap .guise { display: none; } .final.solo:not(.hint) .chart .quake i { background: linear-gradient(#ffe07a, #f6b93a); border-color: #b9791c; box-shadow: inset .5rem 0 0 rgba(255, 255, 255, .38), inset -.35rem 0 0 rgba(170, 100, 15, .16); } .final.solo:not(.hint) .chart .quake small { visibility: hidden; } .final.solo:not(.hint) .cap .guise { display: block; } .final.solo:not(.hint) .cap .guise + img { display: none; } .final.solo.hint .chart .quake { animation: look-here 1.6s .2s 3; }
+/* 문제가 옆에 뜨면 견줄 두 날만 또렷하게 */
+.final:not(.solo) .chart:has(.plus) > div:not(:has(.plus)) { opacity: .5; }
+.final:not(.solo) .chart { gap: .3rem; }
+@keyframes look-here { 50% { background: rgba(255, 215, 106, .45); } }
+@media (max-height: 430px) and (min-aspect-ratio: 3/2) {
+  .final.solo:has(.evening) { align-content: center; } .final.solo:has(.evening) .chart { --rise: 6.6rem; height: 16.4rem; }
+  .final:not(.solo) .chart:has(.plus) { --rise: 5.4rem; } .final:not(.solo) .chart:has(.plus) small { display: none; } .final:not(.solo) .chart:has(.plus) span:not(.cap) { min-height: 1.3em; } .final:not(.solo) .chart:has(.plus)::before { bottom: 1.5rem; } .final:not(.solo) .chart .plus { bottom: 2.6rem; } .lookbar { font-size: 1.35rem; }
+}
+
+.askcard .draghint { order: -1; text-align: center; } /* 틀린 까닭이 구석의 촌장 얼굴에 가리지 않게 상자 위에 */

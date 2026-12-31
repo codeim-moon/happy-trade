@@ -6,7 +6,7 @@
 //   const room = await openTeacherRoom({ code, key, session, savedAt });    선생님이 하던 반 잇기
 //
 //   room.session        지금 상태. lesson.mjs의 session 그대로(학생은 자기 바다만 자세히)
-//   room.me             { role: 'team' | 'teacher', world, island }
+//   room.me             { role: 'team' | 'teacher', world, island }  서버에 이어진 모둠의 island는 처음 앉은 자리다(지역은 lesson.mjs의 islandOf)
 //   room.presence       [{ A: 2, B: 0, C: 1, D: 1 }, …]  바다마다, 섬마다 들어온 기기 수
 //   room.serverNow()    session.timer.endsAt과 견줄 지금 시각
 //   room.send(msg)      { type:'act', action } 또는 { type:'answer', key, value }.
@@ -15,7 +15,8 @@
 //   room.on('change' | 'status' | 'error', fn) → 그만 듣는 함수
 //   room.status         { state: 'online' | 'retry' | 'closed', tries, wait }
 //   room.close()
-import { SCRIPT, STEP, apply, createSession, fastForward, reviveSession, stepOf, tick, viewFor } from './lesson.mjs';
+import { makePlain } from './engine.mjs';
+import { SCRIPT, STEP, apply, createSession, fastForward, firstOf, reviveSession, stepOf, tick, viewFor } from './lesson.mjs';
 
 export class RoomError extends Error {
   constructor(code, message) {
@@ -77,7 +78,7 @@ function shell(me) {
 // ── 서버 없이 이 기기 안에서 도는 방 ─────────────────────────────────────
 // startAt: 걸음 id나 순서. 앞의 날들은 컴퓨터가 대신 해 둔다.
 // fresh: true면 간직한 것을 버리고 처음부터 한다.
-export function createLocalRoom({ island = 'A', world = 0, worlds = 1, role = 'team', seed, picks, quakeIsland, startAt, session, fresh = false, store = role === 'team' ? 'happy-trade-solo' : null } = {}) {
+export function createLocalRoom({ island = 'A', world = 0, worlds = 1, role = 'team', seed, picks, quakeIsland, startAt, session, village, fresh = false, store = role === 'team' ? 'happy-trade-solo' : null } = {}) {
   const team = role === 'team';
   const me = team ? { role, world, island } : { role: 'teacher', world: null, island: null };
   const room = shell(me);
@@ -88,7 +89,9 @@ export function createLocalRoom({ island = 'A', world = 0, worlds = 1, role = 't
   room.resumed = !!now;
   if (!now) {
     now = session ?? seated(createSession({ worlds, picks, quakeIsland, seed: seed ?? 1 + Math.floor(Math.random() * 2 ** 31), now: Date.now() }));
-    const index = typeof startAt === 'string' ? (STEP[startAt]?.index ?? 0) : (startAt ?? 0);
+    if (team) for (const w of now.worlds) makePlain(w.game); // 혼자 해 보기는 성질과 별 붙이기를 쓰지 않는다
+    if (village) for (const w of now.worlds) w.game.towns = { [island]: village }; // 1차시 마을 만들기에서 지은 것과 포기한 것
+    const index = Math.max(typeof startAt === 'string' ? (STEP[startAt]?.index ?? 0) : (startAt ?? 0), team ? firstOf(1) : 0); // 혼자 판에는 별 붙이기 걸음이 없어서 가장 앞이 1차시 낱말이다
     if (index > 0) now = fastForward(now, Math.min(index, SCRIPT.length - 1), Date.now());
   }
 
@@ -360,7 +363,7 @@ export const joinRoom = ({ code, world = 0, island, ...rest }) => connect({ ...r
 // session을 함께 주면, 방이 사라졌을 때 그 기록으로 같은 번호의 방을 다시 연다. savedAt은 간직한 때의 serverNow().
 export const openTeacherRoom = ({ code, key, session, savedAt, ...rest }) => connect({ ...rest, code: String(code), key, session, savedAt, me: { role: 'teacher', world: null, island: null } });
 
-export async function createTeacherRoom({ worlds = 1, seed, picks, quakeIsland, snapshot, savedAt, code, ...rest } = {}) {
-  const made = await call(rest.base ?? HERE, 'api/rooms', { worlds, seed, picks, quakeIsland, snapshot, savedAt, code });
+export async function createTeacherRoom({ worlds = 1, seed, picks, quakeIsland, building, snapshot, savedAt, code, ...rest } = {}) {
+  const made = await call(rest.base ?? HERE, 'api/rooms', { worlds, seed, picks, quakeIsland, building, snapshot, savedAt, code });
   return openTeacherRoom({ ...rest, ...made });
 }

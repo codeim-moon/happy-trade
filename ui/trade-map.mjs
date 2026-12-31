@@ -1,6 +1,6 @@
 // 네 지역의 교류 지도. 학생 태블릿과 선생님 큰 화면이 함께 쓴다.
 // 지평들(A)과 대관골(C)은 왼쪽에 한 땅으로 이어져 있고(위가 대관골), 목솜섬(B)과 서귤섬(D)은 오른쪽 바다에 떠 있다.
-// 지평들과 대관골 사이는 땅 위 산길로 트럭이 다니고, 지평들과 목솜섬 사이는 침목이 깔린 기찻길로 기차가 다닌다. 나머지는 모두 뱃길이다.
+// 트럭은 땅 위 산길(지평들–대관골)과 바다 위 다리(목솜섬–서귤섬)로, 기차는 침목이 깔린 기찻길(지평들–목솜섬, 대관골–서귤섬)로 다닌다. 엇갈린 두 길은 뱃길이다.
 //
 //   const map = createTradeMap(el, { onPick: (지역) => … , onBeat: (몇 번째) => … });   el을 가득 채운다. 크기가 바뀌면 다시 자리를 잡는다
 //   map.show(game, { mode, island, highlight, still, hold, turn });
@@ -32,6 +32,8 @@ const LAND = {
 const ISLE = { w: 562, h: 621 }; // 섬 둘(B, D)의 크기를 정하는 잣대. 옛 지도와 같은 크기로 그린다
 // 산길: 그림 속 흙길을 따라가는 점들. 대관골 통나무집 앞에서 지평들 가게 앞까지([지역, 그림 안 x, y])
 const PASS = [['C', 0.5, 0.66], ['C', 0.33, 0.72], ['C', 0.48, 0.92], ['A', 0.6, 0.03], ['A', 0.46, 0.33], ['A', 0.55, 0.52]];
+// 다리: 서귤섬 앞 모래밭에서 목솜섬 뒤 풀밭까지. 말풍선 자리(두 섬 사이 오른쪽)를 비켜 왼쪽으로 휜다
+const SPAN = [['D', 0.29, 0.93], ['D', 0.19, 1.45], ['B', 0.16, -0.05], ['B', 0.17, 0.36]];
 const SAG = { AB: 0.07, CD: 0.07 }; // 나란한 길은 줄처럼 조금 늘어진다
 // 점들을 부드럽게 잇는 곡선(캣멀롬)을 잘게 나눈 점들
 function smooth(pts, n = 10) {
@@ -50,7 +52,7 @@ const WAVES = [[0.5, 0.06], [0.46, 0.2], [0.55, 0.27], [0.5, 0.74], [0.45, 0.9],
 const BEAT = 1200;
 const MARK = ['①', '②', '③', '④'];
 // 멈춘 차례의 ② 번호표를 끊긴 길의 어디쯤에 얹을까(떠나는 곳 0 ~ 닿는 곳 1). 적지 않은 길은 한가운데
-const SPOT = { AD: 0.55, DA: 0.4, CB: 0.7, BC: 0.36, DB: 0.6, BD: 0.4 };
+const SPOT = { AD: 0.55, DA: 0.4, CB: 0.7, BC: 0.36, DB: 0.8, BD: 0.2 };
 
 const NS = 'http://www.w3.org/2000/svg';
 const s = (tag, attrs = {}, ...kids) => {
@@ -138,7 +140,8 @@ function dayOf(g, turn) {
   const flows = [];
   for (const from of IDS) {
     for (const to of IDS) {
-      const n = (live ? g.islands[to].bought[from] : row?.islands[to].bought[from]) ?? 0;
+      const day = live ? g.islands : row?.islands;
+      const n = Math.max(day?.[to].bought[from] ?? 0, day?.[from].served?.[to] ?? 0); // 가서 사 온 것과 손님이 와서 사 간 것
       if (from !== to && n > 0) flows.push({ from, to, n });
     }
   }
@@ -228,7 +231,9 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
     box.D.y = top + 9.5 * k;
     box.B.y = H - top - box.B.h;
     geo = { W, H, u, f, slot, k, box, docks: {} };
-    geo.pass = smooth(PASS.map(([id, x, y]) => ({ x: box[id].x + box[id].w * x, y: box[id].y + box[id].h * y })));
+    const along = (list) => smooth(list.map(([id, x, y]) => ({ x: box[id].x + box[id].w * x, y: box[id].y + box[id].h * y })));
+    geo.pass = along(PASS);
+    geo.span = along(SPAN);
     root.style.setProperty('--u', u);
     root.style.setProperty('--f', `${f}px`);
     root.style.setProperty('--s', `${slot}px`);
@@ -239,7 +244,7 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
       geo.docks[id] = { x: b.x + b.w * LAND[id].dock[0], y: b.y + b.h * LAND[id].dock[1] };
       Object.assign(lands[id].style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
       // 넷째 박자에 번호가 붙어 넓어져도 지도 밖으로 나가지 않게 한다
-      Object.assign(hearts[id].style, { left: `${Math.max(pad + 3 * f, b.x + b.w * LAND[id].heart[0])}px`, top: `${b.y + b.h * LAND[id].heart[1]}px` });
+      Object.assign(hearts[id].style, { left: `${Math.min(W - pad - 3 * f, Math.max(pad + 3 * f, b.x + b.w * LAND[id].heart[0]))}px`, top: `${Math.min(H - pad - tagH - f, Math.max(pad + tagH + f, b.y + b.h * LAND[id].heart[1]))}px` });
       const left = id === 'A' || id === 'C';
       tags[id].removeAttribute('style');
       tags[id].style.setProperty('--c', ISLANDS[id].color);
@@ -253,9 +258,9 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
     root.style.setProperty('--sayw', `${2 * (W - pad - sea)}px`);
     root.style.setProperty('--sayr', `${pad}px`);
     root.style.setProperty('--mid', `${mid}px`);
-    // 두 줄 말풍선(높이 글자 3.3개쯤)이 위로는 서귤섬의 하트, 아래로는 두 섬 사이 길의 번호표에 닿지 않는 높이
+    // 두 줄 말풍선(높이 글자 3.3개쯤)이 위로는 서귤섬의 하트, 아래로는 목솜섬과 다리의 번호표에 닿지 않는 높이
     const above = box.D.y + box.D.h * LAND.D.heart[1] + 2.95 * f;
-    const below = geo.docks.D.y + SPOT.DB * (geo.docks.B.y - geo.docks.D.y) - 2.6 * f - 5;
+    const below = geo.docks.D.y + 0.6 * (geo.docks.B.y - geo.docks.D.y) - 2.6 * f - 5;
     root.style.setProperty('--high', `${above > below ? (above + below) / 2 : Math.min(Math.max(mid, above), below)}px`);
     round.setAttribute('r', 14 * u);
     waves.replaceChildren(...WAVES.map(([x, y]) => s('path', { class: 'wave', 'stroke-width': 1.8 * u, d: `M${x * W - 13 * u} ${y * H}q${3.3 * u} ${-4 * u} ${6.5 * u} 0t${6.5 * u} 0t${6.5 * u} 0t${6.5 * u} 0` })));
@@ -266,11 +271,13 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
     return true;
   }
 
-  // 지평들과 대관골 사이의 산길. 그림 속 흙길을 따라 휘고, 가는 트럭과 오는 트럭이 저마다 오른쪽으로 다닌다.
-  // road()와 같은 모양({ len, at, full, line, head })을 돌려준다.
+  // 지평들과 대관골 사이의 산길, 목솜섬과 서귤섬 사이의 다리. 산길은 그림 속 흙길을 따라 휘고, 가는 트럭과 오는 트럭이 저마다 오른쪽으로 다닌다.
+  // road()와 같은 모양({ len, at, full, line, head })을 돌려준다. deck: 다리 바닥의 가운데 줄(산길에는 없다)
   function pass(from) {
     const { u } = geo;
-    const mid = from === PASS[0][0] ? geo.pass : [...geo.pass].reverse();
+    const bridge = !LAND_LINK.includes(from);
+    const list = bridge ? geo.span : geo.pass;
+    const mid = from === (bridge ? SPAN : PASS)[0][0] ? list : [...list].reverse();
     const side = 4.4 * u;
     const pts = mid.map((p, i) => {
       const [a, b] = [mid[Math.max(0, i - 1)], mid[Math.min(mid.length - 1, i + 1)]];
@@ -294,7 +301,7 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
     const back = at(t1 - (13 * u) / len);
     const w = { x: -(tip.y - back.y) * 0.56, y: (tip.x - back.x) * 0.56 };
     return {
-      len: len * (t1 - t0), at, thin: true, full: cut(t0, t1), line: cut(t0, t1 - (9.5 * u) / len),
+      len: len * (t1 - t0), at, thin: true, deck: bridge && `M${list.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('L')}`, full: cut(t0, t1), line: cut(t0, t1 - (9.5 * u) / len),
       head: `M${tip.x} ${tip.y}L${back.x + w.x} ${back.y + w.y}L${back.x - w.x} ${back.y - w.y}Z`,
     };
   }
@@ -354,6 +361,7 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
         r.lane.style.setProperty('--c', ISLANDS[f.from].color);
         r.lane.style.setProperty('--run', `${run}px`);
         if (wayOf(f.from, f.to) === 'rail') ties.append(r.ties = s('path', { d: way.full, 'stroke-width': 21 * u, 'stroke-dasharray': `${3.2 * u} ${6 * u}` })); // 길 밑에서 양쪽으로 삐져나온 침목
+        if (way.deck) ties.append(r.ties = s('g', {}, ...[['#fff6e2', 31], ['#8a5c36', 26.5], ['#c9965c', 26.5, `${4.6 * u} ${1.2 * u}`]].map(([stroke, w, dash]) => s('path', { d: way.deck, stroke, 'stroke-width': w * u, 'stroke-dasharray': dash ?? 'none' })))); // 다리: 하얀 난간 두 줄 사이의 널빤지
         beds.append(r.bed);
         lanes.append(r.lane);
         roads.set(key, r);
@@ -537,7 +545,7 @@ export function createTradeMap(el, { onPick, onBeat } = {}) {
       if (stage >= 2) {
         for (const f of flows.filter((x) => x.from === q)) {
           // 대각선 둘(지평들–서귤섬, 대관골–목솜섬)은 땅 가까이에서 엇갈린다. 번호를 섬 쪽으로 비켜 놓아 끊긴 길에만 얹는다.
-          // 두 섬 사이 길과 지평들–서귤섬 길은 말풍선 자리를 지나므로 번호를 말풍선 아래·왼쪽으로 비킨다
+          // 두 섬 사이 다리와 지평들–서귤섬 길은 말풍선 자리 곁을 지나므로 번호를 말풍선 아래·왼쪽으로 비킨다
           const c = roads.get(f.from + f.to).way.at(SPOT[f.from + f.to] ?? 0.5);
           list.push(badge(2, c.x, c.y));
         }

@@ -1,0 +1,88 @@
+/* 목표와 끝(ui/goal.mjs): 날 점과 걸음 점, 목표 띠, 우리 주민 여덟 칸, 도장, 차시의 끝 표. style.css 뒤에 읽는다.
+   움직임은 goal.mjs의 thump()가 맡고(움직임 줄이기를 켜면 쉰다), 여기에는 다 움직인 뒤의 모습만 적는다. */
+
+/* 점 줄: 지난 것은 초록, 지금은 꿀색 고리 */
+.dots.way { display: inline-flex; gap: .3rem; vertical-align: middle; }
+.dots.way i { width: .75rem; height: .75rem; }
+.dots.way i.did { background: var(--ok); }
+.dots.way i.on { background: var(--honey); box-shadow: 0 0 0 .13rem var(--bark); }
+
+/* 도장: 빨간 테두리가 비스듬히 찍힌다 */
+.seal { display: inline-block; padding: 0 .5rem .1rem; border: .16rem solid #b3262e; border-radius: .6rem; color: #b3262e; background: rgba(255, 253, 246, .94); font-family: var(--font-round); font-weight: 400; line-height: 1.25; rotate: -7deg; white-space: nowrap; }
+
+/* 꼬리표: 날 이름 아래의 일곱 날 점, 그 아래 목표 띠(1차시 미션 띠와 같은 결) */
+#tag header .way { display: flex; margin-top: .35rem; }
+#tag .today { display: flex; align-items: center; gap: .45rem; margin-bottom: .5rem; padding: .3rem .6rem .4rem; border-radius: .8rem; background: var(--honey-soft); border: 2px solid var(--honey-deep); font-family: var(--font-round); font-size: var(--t-small); line-height: 1.3; white-space: nowrap; }
+#tag .today > b { background: var(--bark); color: #fff; border-radius: 2rem; padding: 0 .55rem .1rem; font-size: var(--t-tiny); font-weight: 400; }
+#tag .today em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; }
+#tag .today .seal { margin-left: auto; }
+#tag .today.done { background: #e2f1dc; border-color: var(--ok); color: var(--ok-deep); }
+
+/* 웃은 우리 주민 여덟 칸: 웃기 전에는 흐린 얼굴, 웃으면 켜진다 */
+.eight { display: inline-grid; grid-template-columns: repeat(4, auto); gap: .22rem; vertical-align: middle; }
+.eight i { position: relative; display: block; width: 2.2rem; height: 2.2rem; border-radius: 50%; background: var(--tray); box-shadow: inset 0 0 0 .1rem var(--edge); }
+.eight img { width: 100%; height: 100%; border-radius: 50%; filter: grayscale(1); opacity: .3; }
+.eight i.on { background: var(--honey-soft); box-shadow: inset 0 0 0 .13rem var(--honey-deep); }
+.eight i.on img { filter: none; opacity: 1; }
+.eight small { position: absolute; left: 50%; top: 100%; translate: -50% -.25rem; color: #d3413b; font-size: var(--t-tiny); line-height: 1; white-space: nowrap; text-shadow: 0 0 .15rem #fff, 0 0 .15rem #fff; }
+.ourfolk { display: flex; align-items: center; gap: .6rem; font-family: var(--font-round); }
+.ourfolk .eight { grid-template-columns: repeat(8, auto); }
+.ourfolk b { font-weight: 400; white-space: nowrap; }
+
+/* 오른쪽 위 판: 웃은 주민 수와 하트는 왼쪽, 여덟 칸은 오른쪽 */
+#total { grid-template-columns: auto auto; gap: 0 .8rem; padding: .5rem .8rem .6rem .9rem; min-width: 0; }
+#total > span:first-child { align-self: end; }
+#total .folkbox { grid-column: 2; grid-row: 1 / span 2; display: grid; }
+#total em { grid-column: 1; align-self: start; display: flex; align-items: center; gap: .25rem; margin-top: .1rem; white-space: nowrap; }
+#total em .heart { width: 1.2rem; height: 1.2rem; }
+#total em b { font-weight: 400; color: var(--ink); }
+#total.full { border-color: var(--ok); }
+
+/* 하루 결과 보고서 맨 위 한 줄: 며칠째 · 오늘 목표 · 우리 주민 */
+.dayreport > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 1.2rem; padding: .45rem 1rem .55rem; border-radius: 1rem; background: var(--honey-soft); border: 2px solid var(--honey-deep); font-family: var(--font-round); font-size: var(--t-body); }
+.dayreport > header.done { background: #e2f1dc; border-color: var(--ok); }
+.dayreport .aimline { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .5rem; font-size: inherit; }
+.dayreport .aimline > b { background: var(--bark); color: #fff; border-radius: 2rem; padding: 0 .7rem .1rem; font-size: var(--t-small); font-weight: 400; }
+.dayreport > header .ourfolk { margin-left: auto; font-size: var(--t-small); }
+.dayreport > header .eight i { width: 1.9rem; height: 1.9rem; }
+
+/* 차시를 여는 표의 목표 줄 */
+.aimnote { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .35rem .6rem; padding: .55rem .8rem .65rem; border-radius: .9rem; background: var(--honey-soft); text-wrap: pretty; }
+.fare .aimnote { font-size: var(--t-small); line-height: 1.4; }
+.aimnote > b { justify-self: start; background: var(--bark); color: #fff; border-radius: 2rem; padding: 0 .7rem .1rem; font-family: var(--font-round); font-size: var(--t-tiny); font-weight: 400; white-space: nowrap; }
+.aimnote > span:not(.dots) { grid-column: 1 / -1; grid-row: 2; }
+.aimnote .way { grid-row: 1; grid-column: 2; justify-self: end; }
+.aimnote em { display: none; }
+
+/* 차시의 끝 표와 일곱 날의 끝 표: 표 그림 위에 도장이 찍힌다 */
+.ticketcard:has(.goalend) { position: relative; }
+.goalend { display: grid; gap: .6rem; }
+.goalend > .seal { position: absolute; left: 1rem; top: .9rem; font-size: var(--t-title); border-width: .22rem; padding: 0 .9rem .15rem; }
+.goalend .ourfolk { font-size: var(--t-small); flex-wrap: wrap; gap: .3rem .7rem; }
+.askback { display: grid; justify-items: center; gap: .4rem; background: var(--paper-hi); border-radius: 1rem; padding: .6rem 1rem .7rem; } .askback p { margin: 0; font-family: var(--font-round); color: var(--bark-deep); } .askback b { font-weight: 400; animation: told .4s backwards; } .askback :is(p, b) { word-break: keep-all; }
+.goalend .nextup { display: flex; align-items: center; gap: .6rem; padding-top: .55rem; border-top: 2px dashed var(--lip); font-size: var(--t-small); }
+.goalend .nextup b { background: var(--tray); color: var(--bark-deep); border-radius: 2rem; padding: 0 .7rem .1rem; font-family: var(--font-round); font-weight: 400; white-space: nowrap; }
+.goalend.fin .eight { display: grid; grid-template-columns: repeat(8, minmax(0, 2.7rem)); gap: .3rem; margin-bottom: 1.1rem; }
+.goalend.fin .eight i { width: auto; height: auto; aspect-ratio: 1; }
+
+/* 종이 걸음 머리글의 차시 걸음 점 */
+.board > header small .way { margin-left: .7rem; }
+
+/* 핸드폰을 옆으로 들었을 때 */
+@media (max-height: 430px) and (min-aspect-ratio: 3/2) {
+  .eight i { width: 2rem; height: 2rem; }
+  #tag header .way { margin-top: .2rem; }
+  #tag .today { margin-bottom: .3rem; padding-block: .15rem .25rem; }
+  /* 머리글의 작은 글은 폰에서 숨는다. 걸음 점만 판 위 띠에 남긴다 */
+  .board > header small { display: block; position: absolute; left: 50%; top: .1rem; translate: -50% 0; font-size: 0; line-height: 0; }
+  .board > header small .roles { display: none; }
+  .board > header small .way { margin: 0; gap: .25rem; }
+  .board > header small .way i { width: .5rem; height: .5rem; background: rgba(255, 255, 255, .5); }
+  .board > header small .way i.did { background: #fff; }
+  .board > header small .way i.on { background: var(--honey); box-shadow: 0 0 0 .1rem #fff; }
+  /* 보고서 윗줄은 제목 옆으로 올린다. 아래 칸이 길어도 [하루 마치기]가 잘리지 않게 */
+  .dayreport > header { position: absolute; top: .7rem; left: 13.5rem; right: 4.8rem; gap: .7rem; padding: .1rem .7rem .2rem; font-size: var(--t-small); }
+  .dayreport > header .eight i { width: 1.6rem; height: 1.6rem; }
+  .dayreport > header .ourfolk b span { display: none; }
+  .ticketcard:has(.askback) { grid-template-columns: 9rem minmax(0, 36rem); } .goalend { gap: .35rem; } .askback { gap: .2rem; padding: .3rem .8rem .4rem; } .askback p { font-size: var(--t-small); } .askback b { font-size: var(--t-small); }
+}

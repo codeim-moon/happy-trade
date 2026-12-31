@@ -1,20 +1,21 @@
 // 미리 보기에 쓰는 가짜 반. 서버 없이 선생님 화면 안에서 네 모둠(또는 8, 12모둠)이 수업을 한다.
 // 여기 있는 글은 모두 지어낸 보기 글이다. 화면에는 늘 '가짜 반'이라고 밝힌다.
-import { IDS, RULES, TRAIT_IDS, botAction, isBroken, others } from './engine.mjs';
-import { REAL, REASONS, STEP, apply, createSession, dominoCards, sortCards, stepOf } from './lesson.mjs';
+import { IDS, RULES, TRAIT_IDS, botAction, isBroken, others, wantOf } from './engine.mjs';
+import { EVENING, slowDay, rareCards, resourceCards, TRADE_WORD, REAL, REASONS, STEP, apply, createSession, dominoCards, seedOf, sortCards, stepOf, villageFor } from './lesson.mjs';
+import { josa } from './ko.mjs';
+import { BUILDINGS, createVillage, unbuilt, wishOf } from './village.mjs';
+import { meetCount } from './ui/quests.mjs';
 import { createLocalRoom } from './room.mjs';
 
 const SAY = {
   stars: ['만난 주민들이 좋아한 별이에요', '이웃 지역 주민도 이 별을 좋아할 것 같아요', '골고루 붙이면 누구나 조금은 좋아할 거예요', '다른 별은 아쉽지만 이게 제일 중요해요'],
-  goods: ['햇살 가득 도시락', '구름 품은 이불', '바람 씽씽 운동화', '하하 호호 보드게임'],
-  person: ['웃음꽃 의사', '새콤달콤 과수원 농부', '뚝딱 만능 기술자', '별빛 이야기 작가'],
   bond: ['손잡은 사이', '한 배를 탄 사이', '도미노 친구', '네 잎 클로버 사이'],
   money: ['우리도 언젠가 도움이 필요할 수 있어요', '동전이 조금 남아서 나눌 수 있어요'],
   people: ['고칠 사람이 없으면 돈만 있어도 못 고쳐요', '우리 지역 건축가가 솜씨가 좋아요'],
   watch: ['동전이 모자라서 먼저 물어보고 싶어요', '무엇이 필요한지 더 듣고 정할래요'],
   letter: '선착장이 부서져서 배를 못 띄워요. 같이 고쳐 주세요!',
   thanks: '도와줘서 정말 고마워요. 이제 우리 배도 다시 떠요!',
-  whatif: ['공장을 하루 먼저 지었으면 더 많이 행복해졌을 것 같아요', '바로 사람을 보냈으면 하루를 아꼈을 거예요', '주민이 좋아하는 별을 더 붙이고 싶어요', '지금도 넷이 함께 잘했어요'],
+  whatif: ['공장을 하루 먼저 지었으면 더 많이 행복해졌을 것 같아요', '바로 사람을 보냈으면 하루를 아꼈을 거예요', '더 많은 주민이 바라는 시설을 지었으면 좋았을 것 같아요', '지금도 넷이 함께 잘했어요'],
   q1: ['한 지역이 멈추면 우리 주민도 행복해지지 못한다는 걸 알았기 때문이에요', '혼자서는 고칠 수 없으니까 서로 도와야 해요', '이웃 지역이 있어야 필요한 것이 다 모이기 때문이에요', '우리가 어려울 때도 도와줄 거라고 믿었어요'],
   q2: ['우리 지역은 사과가 많으니까 바닷가 지역의 김이랑 바꾸면 좋겠어요. 서로 없는 것을 얻을 수 있어요.', '산에 있는 지역에 우리 지역 축제 진행자를 보내고 나물을 받고 싶어요. 물건도 사람도 오가면 더 가까워져요.', '눈이 많이 오는 지역과 겨울에는 제설차를 빌려주고 여름에는 채소를 보내면 좋겠어요.', '우리 지역 도서관 이야기를 섬 지역에 들려주고 생선을 사 오면 좋겠어요. 둘 다 좋아져요.'],
 };
@@ -39,11 +40,21 @@ export function fakeMove(session, w, id) {
     return a ? act({ ...a, island: undefined }) : null;
   };
   switch (step.kind) {
+    case 'village': { // 가장 많은 주민이 바라는 것을 짓고, 그다음으로 바란 것을 아쉬워한다
+      const { build } = world;
+      if (build.done[id]) return null;
+      const seed = seedOf(world, id);
+      const { built } = villageFor(seed);
+      const v = createVillage({ seed });
+      const miss = unbuilt({ ...v, built }).sort((a, b) => wishOf(v)[b] - wishOf(v)[a])[0];
+      return { type: 'village', op: 'settle', village: { built, miss, vow: pick(['listen', 'fair', 'save']), why: `동전이 다섯 개뿐이라 ${josa(BUILDINGS[miss].name, '은')} 지을 수 없었어요` } };
+    }
     case 'stars':
       return bot() ?? first({ gaveUp: TRAIT_IDS.find((t) => land.stars[t] === 1) ?? 'fun' });
     case 'meet': {
-      const r = land.residents.slice(0, 4).find((x) => !x.met);
+      const r = land.residents.slice(0, meetCount(g)).find((x) => !x.met);
       if (!r) return first({});
+      if (g.plain) return act({ type: 'meet', resident: r.id, guess: wantOf(r, id) });
       const slip = !r.tries && (n + land.residents.indexOf(r)) % 5 === 0; // 가끔 한 번 틀린다
       return act({ type: 'meet', resident: r.id, guess: slip ? TRAIT_IDS.find((t) => t !== r.fav) : r.fav });
     }
@@ -57,8 +68,8 @@ export function fakeMove(session, w, id) {
       return first({ change: change ? 'change' : 'keep', why: pick(REASONS.stars2), more: pick(SAY.stars) });
     }
     case 'words':
-      if (step.id === 'words1') return first({ name: SAY[land.product.as][IDS.filter((k) => g.islands[k].product.as === land.product.as).indexOf(id) + (w % 2) * 2] });
-      return first(step.naming ? { name: pick(SAY.bond) } : {});
+      if (step.id === 'words1') return first(Object.fromEntries(rareCards(g, id).map((r) => [r.id, r.answer])));
+      return first(step.naming ? { name: pick(SAY.bond), w5: 'both' } : step.id === 'words2' ? Object.fromEntries([...step.words.map((w, i) => [`w${i}`, w]), ...[TRADE_WORD, ...resourceCards(g, id)].map((c) => [c.id, c.answer])]) : {});
     case 'guess':
       return first({ n: step.about === 1 ? [1, 0, 2, 4][n % 4] : [2, 3, 1, 2][n % 4] });
     case 'day': {
@@ -69,7 +80,9 @@ export function fakeMove(session, w, id) {
     case 'why':
       return first({ pick: 'one' });
     case 'result':
-      return first(step.id === 'result6' && g.quake?.fixed && g.quake.island === id ? { letter: SAY.thanks } : {});
+      return first(step.id === 'result6' ? (!g.quake?.fixed ? {} : g.quake.island === id ? { letter: SAY.thanks } : { pick: EVENING.result6.answer }) : EVENING[step.id] ? { pick: EVENING[step.id].answer } : {});
+    case 'final':
+      return first(slowDay(g) ? { pick: EVENING.final.answer } : {});
     case 'sort':
       return first(Object.fromEntries(sortCards(g).map((c) => [c.id, c.answer])));
     case 'domino':
@@ -101,11 +114,12 @@ export function fakeMove(session, w, id) {
 }
 
 // 고른 걸음의 앞까지 가짜 반이 다 해 놓은 상태
-function playedUntil(at, options) {
-  let s = createSession(options);
+function playedUntil(step, options) { // step이 'village'면 마을을 짓기 시작하는 데서 멈춘다
+  const at = STEP[step]?.index ?? -1;
+  let s = createSession({ ...options, building: true });
   const seats = Object.fromEntries(IDS.map((id) => [id, 'team']));
   s.worlds.forEach((w) => (w.seats = { ...seats }));
-  while (s.at < at) {
+  while (at >= 0 && (s.building || s.at < at)) {
     for (let moved = true; moved; ) {
       moved = false;
       for (let w = 0; w < s.worlds.length; w++) {
@@ -124,9 +138,8 @@ function playedUntil(at, options) {
   return s;
 }
 
-export function createDemoRoom({ step = 'tour', worlds = 1, picks, quakeIsland = 'C' } = {}) {
-  const at = STEP[step]?.index ?? 0;
-  const room = createLocalRoom({ role: 'teacher', session: playedUntil(at, { worlds, picks, quakeIsland, seed: 7, now: Date.now() }) });
+export function createDemoRoom({ step = 'village', worlds = 1, picks, quakeIsland = 'C' } = {}) {
+  const room = createLocalRoom({ role: 'teacher', session: playedUntil(step, { worlds, picks, quakeIsland, seed: 7, now: Date.now() }) });
   room.demo = true;
   room.code = '0000';
   room.presence = room.session.worlds.map((_, w) => Object.fromEntries(IDS.map((id, i) => [id, 2 + ((w + i) % 2)])));

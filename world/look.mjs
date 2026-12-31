@@ -30,9 +30,41 @@ export const LOOK = {
     // 수평선은 따뜻한 흰빛, 해 쪽 수평선은 노을빛(haze)이 넓게 번진다
     dome: { horizon: '#f2e4c8', low: '#d0e2ec', mid: '#a0c9ec', top: '#5b9ee0', haze: '#ffdcae', gain: 1.0 },
     shadowRadius: 3.0, // 그림자 가장자리 흐림(가벼운 화면 2.2)
+    // 하늘길에서만: 안개 색이 해 쪽은 노을빛, 반대쪽은 푸르게 갈린다
+    air: { sun: '#ffd3a0', away: '#a9c4e4' },
+    rush: 0.032, // 물 위를 달려 떠오를 때 화면 가장자리가 번지는 길이(화면 폭의 비율)
     glow: 1.6, // 창·등불 밝기 배수: 번짐 기준을 조금 넘어 둘레가 옅게 번진다(2.1은 창이 하얗게 떴다)
   },
+  // 해 질 녘(잔치 장면): 해는 붉고 낮게, 그늘은 보랏빛, 등불이 돋보이게 낮보다 어둡게. 해의 방향은 그대로라 그림자를 다시 굽지 않는다
+  eve: {
+    sun: { color: '#ff9450', power: 1.7 }, fill: { color: '#ffd9c0', power: 1.25 }, sky: { color: '#a3a4dc', ground: '#8a6c74', power: 1.35 }, fog: '#b99ab4',
+    dome: { horizon: '#ffc08a', low: '#f0a090', mid: '#9a80bd', top: '#454b92', haze: '#ffae6c' },
+  },
+  // 달밤. 땅이 흔들린 밤에만 잠깐 쓴다. 주민과 집은 알아볼 만큼만 어둡게
+  night: {
+    sun: { color: '#a9c2ff', power: 1.5 }, fill: { color: '#8fa4e0', power: 0.55 }, sky: { color: '#6f86cf', ground: '#3f4a66', power: 0.95 }, fog: '#4a5b8c',
+    dome: { horizon: '#6b7db8', low: '#4d61a3', mid: '#33447f', top: '#1d2957', haze: '#7f92cc' },
+  },
 };
+
+// 하늘길 안개: 방향마다 색이 다르다. 짙기가 음수일 때만 켜진다(식에는 제곱으로만 쓰여 안개의 짙기는 같다). 안개가 짙거나 평소 짙기로 돌아오면 한 가지 색으로 돌아온다
+const glColor = (hex) => `vec3(${new THREE.Color(hex).toArray().map((v) => v.toFixed(4)).join(', ')})`;
+const sunFlat = new THREE.Vector2(LOOK.sun.dir[0], LOOK.sun.dir[2]).normalize();
+const { ShaderChunk } = THREE;
+ShaderChunk.fog_pars_vertex += '\n#ifdef USE_FOG\n  varying vec3 vFogDir;\n#endif\n';
+ShaderChunk.fog_vertex += '\n#ifdef USE_FOG\n  vFogDir = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;\n#endif\n';
+ShaderChunk.fog_pars_fragment += /* glsl */ `
+#ifdef USE_FOG
+  varying vec3 vFogDir;
+  vec3 fogTone() {
+    if (fogDensity >= 0.0) return fogColor;
+    float a = dot(normalize(vFogDir.xz + 1e-5), vec2(${sunFlat.x.toFixed(4)}, ${sunFlat.y.toFixed(4)}));
+    vec3 tone = mix(${glColor(LOOK.hi.air.away)}, ${glColor(LOOK.hi.air.sun)}, smoothstep(-0.3, 0.95, a));
+    return mix(tone, fogColor, smoothstep(0.003, ${LOOK.hi.fog.player}, -fogDensity));
+  }
+#endif
+`;
+ShaderChunk.fog_fragment = ShaderChunk.fog_fragment.replace('fogColor', 'fogTone()');
 
 // 구름 그림자: 1이면 해가 들고, 낮을수록 구름 아래. 넓고 흐린 얼룩이 바람 따라 1초에 약 1.4m씩 흘러간다.
 // 땅·바다·나무 송이·밀과 풀이 같은 식을 써서 물가에서 그림자가 끊기지 않는다(고화질에서만)
@@ -159,6 +191,8 @@ const FinalShader = {
     uWarm: { value: new THREE.Vector3(...LOOK.grade.warm) },
     uCool: { value: new THREE.Vector3(...LOOK.grade.cool) },
     uLift: { value: new THREE.Vector3(...LOOK.grade.lift) },
+    uRush: { value: 0 },
+    uVanish: { value: new THREE.Vector2(0.5, 0.5) }, // 달려가는 쪽이 화면에서 모이는 점
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -168,6 +202,8 @@ const FinalShader = {
     uniform vec2 uTexel;
     uniform float uBlur, uTopBlur, uFocus, uSat, uContrast, uVig, uOlive;
     uniform vec3 uWarm, uCool, uLift;
+    uniform float uRush;
+    uniform vec2 uVanish;
     varying vec2 vUv;
     #include <tonemapping_pars_fragment>
     void main() {
@@ -183,6 +219,15 @@ const FinalShader = {
            + texture2D(tDiffuse, vUv + r * vec2(0.7, 0.7)).rgb + texture2D(tDiffuse, vUv + r * vec2(-0.7, 0.7)).rgb
            + texture2D(tDiffuse, vUv + r * vec2(0.7, -0.7)).rgb + texture2D(tDiffuse, vUv + r * vec2(-0.7, -0.7)).rgb;
         c /= 9.0;
+      }
+      // 빠를 때: 가운데는 또렷하게 두고 가장자리만 달리는 쪽으로 번지게
+      float m = uRush * smoothstep(0.3, 0.62, length(vUv - 0.5));
+      if (m > 0.001) {
+        vec2 d = vUv - uVanish;
+        vec2 r = d / max(length(d), 0.35) * m;
+        float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453); // 점마다 조금씩 어긋나게 읽어 겹쳐 보이는 줄을 없앤다
+        for (int i = 0; i < 12; i++) c += texture2D(tDiffuse, vUv - r * (float(i) + jit) / 12.0).rgb;
+        c /= 13.0;
       }
       c = ACESFilmicToneMapping(c);
       // 색 다듬기는 눈에 보이는 색(감마)에서 한다. 빛 값에서 하면 어두운 색이 0으로 꺼져 형광빛이 된다.
@@ -342,6 +387,7 @@ export function createLook(canvas, wanted = 'auto') {
   const shared = {
     uTime: { value: 0 },
     uSway: { value: 1 },
+    uFoot: { value: [new THREE.Vector3(), new THREE.Vector3()] }, // 주인공이 선 자리와 조금 늦게 따라오는 자리(x, z, 누르는 세기): 지나가면 풀이 눕는다
     uSunDir: { value: sunDir.clone() },
     uSunCol: { value: new THREE.Color(LOOK.sun.color).multiplyScalar(LOOK.sun.power / Math.PI) },
     uAmbCol: { value: new THREE.Color(LOOK.sky.color).multiplyScalar(LOOK.sky.power / Math.PI) },
@@ -378,6 +424,25 @@ export function createLook(canvas, wanted = 'auto') {
       shared.hi = next === 'high';
       for (const m of shared.modal) m.needsUpdate = true;
     }
+  }
+  // 낮(0)에서 해 질 녘(1)으로
+  function dusk(t, when = 'eve') {
+    applyLights(mode);
+    const v = mode === 'high' ? LOOK.hi : LOOK;
+    const c = new THREE.Color();
+    const E = LOOK[when];
+    const mix = (a, b) => a + (b - a) * t;
+    for (const [light, to] of [[sun, E.sun], [hemi, E.sky], [fill, E.fill]]) {
+      light.color.lerp(c.set(to.color), t);
+      light.intensity = mix(light.intensity, to.power);
+    }
+    hemi.groundColor.lerp(c.set(E.sky.ground), t);
+    scene.fog.color.lerp(c.set(E.fog), t);
+    shared.uSunCol.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
+    shared.uAmbCol.value.copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI);
+    shared.uGroundCol.value.copy(hemi.groundColor).multiplyScalar(hemi.intensity / Math.PI);
+    const u = sky.material.uniforms;
+    for (const [key, at] of [['uHorizon', 'horizon'], ['uLow', 'low'], ['uMid', 'mid'], ['uTop', 'top'], ['uHaze', 'haze']]) u[key]?.value.set(v.dome[at] ?? E.dome[at]).lerp(c.set(E.dome[at]), t);
   }
   // 고화질 안개: 보는 방식마다 정한 값(LOOK.hi.fog)으로 옮긴다. world.mjs는 가벼운 화면 값 사이를 오가며 알려 준다
   function hiFog(d) {
@@ -497,6 +562,7 @@ export function createLook(canvas, wanted = 'auto') {
       return setMode(wanted === 'high' || wanted === 'light' ? wanted : software ? 'light' : 'high');
     },
     setMode,
+    dusk,
     fitShadow,
     staleShadow() {
       renderer.shadowMap.needsUpdate = true;
@@ -506,8 +572,17 @@ export function createLook(canvas, wanted = 'auto') {
       height = Math.max(1, Math.floor(h));
       applySize();
     },
-    setFog(density) {
-      scene.fog.density = mode === 'high' ? hiFog(density) : density;
+    // air: 하늘길. 음수로 넘기면 방향마다 색이 갈린다(맨 위 fogTone)
+    setFog(density, air) {
+      scene.fog.density = mode === 'high' ? hiFog(density) * (air ? -1 : 1) : density;
+    },
+    // 빠른 느낌(0~1)과 달리는 방향. 카메라 자리를 정한 뒤에 부른다. 고화질에서만 보인다
+    setRush(k, head) {
+      if (!final) return;
+      final.uniforms.uRush.value = k * LOOK.hi.rush;
+      if (!k) return;
+      const p = new THREE.Vector3(Math.sin(head), 0, Math.cos(head)).multiplyScalar(100).add(camera.position).project(camera);
+      final.uniforms.uVanish.value.set(p.x, p.y).clampLength(0, 8).multiplyScalar(0.5).addScalar(0.5);
     },
     bufferSize(target) {
       return renderer.getDrawingBufferSize(target);
@@ -517,6 +592,11 @@ export function createLook(canvas, wanted = 'auto') {
     },
     setBlur(on) {
       if (final) final.uniforms.uBlur.value = on ? LOOK.grade.blur : 0;
+    },
+    // 첫 장을 그리기 전에 셰이더를 한꺼번에 준비시킨다. 하나씩 기다리면 화면이 1초 넘게 굳는다. 못 기다리면 그냥 그린다
+    warm() {
+      if (mode === 'high' && composer) return null; // 후처리 버퍼에 그릴 때는 셰이더가 달라 미리 만든 것을 못 쓴다
+      return Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((ok) => setTimeout(ok, 4000))]);
     },
     render(dt) {
       renderer.info.reset();

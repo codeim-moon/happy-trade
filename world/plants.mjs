@@ -283,14 +283,17 @@ export function makeSwayMaterial(shared, bend = 0.1) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
   };
   material.customProgramCacheKey = () => `sway2-${bend}`;
-  return shared.modal ? addHighPatch(material, shared, 'sway-hi', patchSway) : material;
+  return shared.modal ? addHighPatch(material, shared, 'sway-hi', (shader) => patchSway(shader, shared)) : material;
 }
 
 // 고화질에서만: 돌풍 띠가 밀밭과 풀밭을 쓸고 지나간다(휘는 쪽 끝이 밝아져 물결처럼 보인다). 구름 그림자도 지나간다
 // 돌풍 밝기와 구름 그림자는 꼭짓점마다 한 번만 센다(풀잎 한 장이 몇 cm라 점마다 세는 것과 같고, 풀이 화면을 덮을 때 덜 무겁다)
-function patchSway(shader) {
+// 해를 마주 볼 때는 얇은 잎 끝으로 햇빛이 비쳐 노랗게 빛난다(그늘에 든 풀은 그대로). 주인공이 지나가면 발 둘레의 풀이 바깥으로 눕는다
+function patchSway(shader, shared) {
+  shader.uniforms.uSunDir = shared.uSunDir;
+  shader.uniforms.uFoot = shared.uFoot;
   shader.vertexShader = shader.vertexShader
-    .replace('uniform float uTime, uSway, uBend;', `uniform float uTime, uSway, uBend;\nvarying float vSwayShade;\n${CLOUD_GLSL}`)
+    .replace('uniform float uTime, uSway, uBend;', `uniform float uTime, uSway, uBend;\nuniform vec3 uSunDir, uFoot[2];\nvarying float vSwayShade, vSwayLit;\n${CLOUD_GLSL}`)
     .replace(
       'mvPosition = modelViewMatrix * mvPosition;',
       `{
@@ -299,12 +302,24 @@ function patchSway(shader) {
         float k2 = transformed.y * transformed.y * uBend * uSway;
         mvPosition.x += gust * k2 * 1.5 * 0.87;
         mvPosition.z += gust * k2 * 1.5 * 0.48;
+        for (int i = 0; i < 2; i++) {
+          vec2 d = gw - uFoot[i].xy;
+          float near = length(d);
+          if (near > 0.85) continue;
+          float press = (1.0 - smoothstep(0.15, 0.85, near)) * clamp(transformed.y * 3.5, 0.0, 1.0) * uFoot[i].z;
+          mvPosition.xz += d / max(near, 0.05) * press * 0.24;
+          mvPosition.y -= press * transformed.y * 0.55;
+        }
+        float toSun = max(dot(normalize(gw - cameraPosition.xz), normalize(uSunDir.xz)), 0.0);
+        float tip = clamp(transformed.y * 2.2, 0.0, 1.0);
+        vSwayLit = toSun * toSun * tip * tip;
         vSwayShade = (1.0 + 0.2 * gust * clamp(transformed.y * 2.0, 0.0, 1.0)) * cloudShade(gw, uTime);
       }
       mvPosition = modelViewMatrix * mvPosition;`,
     );
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vSwayShade;')
+    .replace('#include <common>', '#include <common>\nvarying float vSwayShade, vSwayLit;')
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1.0 + vSwayLit * vec3(1.7, 1.4, 0.45);')
     .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vSwayShade;');
 }
 
@@ -605,6 +620,12 @@ export function addFruitTree(out, id, x, z, { s = 0.58, seed = 1, climate = 'hot
 export function plantGrove(id, spots, climate) {
   const out = newBin();
   spots.forEach(([x, z], i) => addFruitTree(out, id, x, z, { s: 0.5 + (i % 3) * 0.05, seed: 480 + i, climate }));
+  return out;
+}
+// 마을 만들기에서 지은 공원의 나무들
+export function plantPark(id, spots) {
+  const out = newBin();
+  spots.forEach(([x, z], i) => addRoundTree(out, id, x, z, { s: 0.62, seed: 470 + i, leaves: i ? PAL.blossom : PAL.leaf }));
   return out;
 }
 // 검은 돌담: 구멍 숭숭한 현무암을 두세 켜로 쌓는다
@@ -1033,11 +1054,11 @@ export function plantIsland(id, layout, occ, shared, materials, climate = 'mild'
   const crowded = (x, z, R2, K) => planted.filter(([px, pz]) => Math.hypot(px - x, pz - z) < R2).length >= K;
   const inField = (x, z, pad = 0) => Math.abs(x - f.x) < f.hx + pad && Math.abs(z - f.z) < f.hz + pad;
 
-  const tryTrees = (count, region, make, { gap = 1.5, R2 = 6, K = 3, tries = 900 } = {}) => {
+  const tryTrees = (count, region, make, { gap = 1.5, R2 = 6, K = 3, tries = 900, span = 17.4 * GROW } = {}) => {
     let done = 0;
     for (let t = 0; t < tries && done < count; t++) {
       const a = rand() * Math.PI * 2;
-      const rr = Math.sqrt(rand()) * 17.4 * GROW;
+      const rr = Math.sqrt(rand()) * span;
       const x = Math.cos(a) * rr;
       const z = Math.sin(a) * rr;
       if (dNorm(id, x, z) > 0.83 || grassAmount(id, x, z) < 0.9 || !region(x, z)) continue;
@@ -1088,6 +1109,17 @@ export function plantIsland(id, layout, occ, shared, materials, climate = 'mild'
       const sc = 0.9 + rand() * 0.2;
       tree(x, z, sc, () => addConifer(out, id, x, z, { s: sc, seed: 370 + i }));
     }, { gap: 1.3, R2: 4, K: 3 });
+  } else if (theme === 'meadow') {
+    // 새 땅: 빈 땅 여섯 칸의 바깥 둘레에만 둥근 나무와 바늘잎나무, 드문드문 꽃나무(칸과 광장 사이는 트이게)
+    const outer = (x, z) => sideOrBack(x, z) && z < 16 && Math.hypot(x, z) > 18;
+    tryTrees(4, (x, z) => outer(x, z) && z < -3, (x, z, i) => {
+      const sc = 0.85 + rand() * 0.25;
+      tree(x, z, sc, () => addConifer(out, id, x, z, { s: sc, seed: 800 + i }));
+    }, { span: 26, gap: 1.1 });
+    tryTrees(15, outer, (x, z, i) => {
+      const sc = 0.82 + rand() * 0.3;
+      tree(x, z, sc, () => addRoundTree(out, id, x, z, i % 5 === 1 ? { s: sc, leaves: PAL.blossom, seed: 820 + i, flat: 0.8, spread: 0.78, lobesN: 8, puff: 0.25, wood: '#5E3F2C' } : { s: sc, leaves: leavesC[i % 3], seed: 820 + i }));
+    }, { span: 26, gap: 1.1 });
   } else {
     // 귤밭: 네 줄로 심는다. 집 둘레에도 두 그루에 하나꼴로 귤나무를 섞는다
     layout.walls.forEach((w, i) => addStoneWall(out, id, w, 460 + i));
@@ -1116,6 +1148,7 @@ export function plantIsland(id, layout, occ, shared, materials, climate = 'mild'
     const z = Math.sin(a) * rr;
     if (!onGrass(x, z) || dNorm(id, x, z) > 0.81 || !occ.free(x, z, 0.75)) continue;
     if (theme !== 'forest' && inField(x, z, 0.6)) continue;
+    if (theme === 'meadow' && Math.hypot(x, z) < 17 && bushes % 5) continue; // 트인 광장 둘레에 덤불이 몰리지 않게
     const bs = 0.8 + rand() * 0.7;
     const skip = !!clear?.(x, z, 0.9);
     if (skip) out = sink;
@@ -1360,10 +1393,10 @@ export function plantIsland(id, layout, occ, shared, materials, climate = 'mild'
   if (theme === 'beach') {
     const rand3 = rngOf(5151);
     const ring = (th, d) => [Math.cos(th) * outline(id, th) * d, Math.sin(th) * outline(id, th) * d];
-    const sandy = (x, z, pad) => grassAmount(id, x, z) < 0.05 && rampAmount(id, x, z) < 0.02 && dNorm(id, x, z) < 0.95 && occ.free(x, z, pad);
+    const sandy = (x, z, pad) => grassAmount(id, x, z) < 0.05 && rampAmount(id, x, z) < 0.02 && dNorm(id, x, z) < 0.95 && occ.free(x, z, pad) && !clear?.(x, z, pad);
     const [from, to] = [-0.24, Math.PI - 0.42]; // 동쪽 풀밭 끝에서 남쪽을 돌아 선착장 앞까지
-    // 소나무: 동쪽 물가에 한 쌍, 남서쪽에 한 그루
-    const pines = [[0.02, 1.05, 2.5], [0.2, 0.82, 0.9], [2.3, 0.95, 5.4]].map(([th, sc, bend], i) => {
+    // 소나무: 동쪽 물가에 한 쌍, 서쪽에 한 그루(기찻길보다 뒤)
+    const pines = [[0.02, 1.05, 2.5], [0.2, 0.82, 0.9], [2.56, 0.95, 5.4]].map(([th, sc, bend], i) => {
       const [x, z] = ring(th, 0.916);
       tree(x, z, sc, () => addShorePine(out, id, x, z, { s: sc, seed: 5200 + i, bend }));
       planted.push([x, z]);
