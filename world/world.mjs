@@ -14,7 +14,7 @@ import { loadModels } from './standins.mjs';
 import { createHands } from './hands.mjs';
 
 const CAM = {
-  player: { fov: 56, back: 5.45, up: 4.3, aim: 2.0 }, // 주인공 뒤 위에서. 발이 화면 높이의 76%쯤(아래 단추 상자에 가리지 않게), 키는 화면의 4분의 1쯤, 수평선은 위에서 10분의 1쯤
+  player: { fov: 56, back: 6.6, up: 3.4, aim: 2.01 }, // 주인공 뒤 위에서. 발이 화면 높이의 76%쯤(아래 단추 상자에 가리지 않게), 수평선은 위에서 10분의 3쯤(마을 뒤 산과 바다, 하늘이 길잡이가 된다). 2027-01-01에 눈높이를 낮춤(전: back 5.45, up 4.3, aim 2.0)
   boat: { back: 9.5, up: 7.4, aim: 2.0 }, // 배를 탔을 때는 조금 물러난다
   island: { fov: 36, pitch: 38 },
   map: { fov: 30, pitch: 55 },
@@ -820,8 +820,8 @@ export function createWorld(canvas, { look = 'auto', onReady, onIsle, hero: hero
       for (const r of people(isle)) {
         const p = r.person;
         if (!p) continue;
-        // 카메라 코앞에 선 사람은 뒤통수로 화면을 가린다. 주인공은 6m쯤 떨어져 있다
-        const inWay = viewMode === 'player' && Math.hypot(camera.position.x - isle.group.position.x - r.spot.x, camera.position.z - isle.group.position.z - r.spot.z) < 4.6;
+        // 카메라 코앞에 선 사람은 뒤통수로 화면을 가린다. 주인공보다 0.85m 넘게 카메라 쪽에 선 사람을 감춘다
+        const inWay = viewMode === 'player' && Math.hypot(camera.position.x - isle.group.position.x - r.spot.x, camera.position.z - isle.group.position.z - r.spot.z) < CAM.player.back - 0.85;
         p.group.visible = !inWay;
         const pace = r.run ? runOn(r, dt) : 0;
         const y = heightAt(id, r.spot.x, r.spot.z);
